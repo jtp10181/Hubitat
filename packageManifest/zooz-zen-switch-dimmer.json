@@ -2,7 +2,7 @@
   "packageName": "Zooz Switches Advanced Drivers",
   "author": "Jeff Page (@jtp10181)",
   "minimumHEVersion": "2.3.4",
-  "dateReleased": "2023-12-10",
+  "dateReleased": "2026-12-04",
   "documentationLink": "https://github.com/jtp10181/Hubitat/tree/main/Drivers/zooz",
   "communityLink": "https://community.hubitat.com/t/zooz-zen-switches-dimmers-advanced/58649",
   "releaseNotes": "Version [2.0.4] - 2026-12-04\n  - Promoted the 2.0.3 beta changes to main\n  - Added singleThreaded flag\n  - Updated Library and common code\n  - Updated support info link for 2.4.x platform\n  - Added option to set level to 0 when turned off\n  - Added parameters 33 and 34 for ZEN7x models and parameter 34 for ZEN30\n  - Added descriptions to all settings from Zooz docs\n  - Fixed Set Level command to work with mobile app v2\n  - Fixed Set Parameter command to work with new UI\n\nVersion [2.0.2] - 2023-12-10\n  - Set fallback log level to Info when not set yet\n  - Fixed issue where not actually disabling brightness correction",

@@ -219,6 +219,7 @@ metadata {
 			[name:"Select LED*", type: "ENUM", constraints: ["Dimmer","Relay"] ],
 			[name:"Select Color*", type: "ENUM", constraints: ledColorOptions] ]
 		command "setLEDMode", [
+			[name:"Select LED*", type: "ENUM", constraints: ["Dimmer","Relay"] ],
 			[name:"Select Mode*", description:"This Sets Parameter (#2)", type: "ENUM", constraints: ledModeCmdOptions] ]
 		command "setParameter",[[name:"Parameter Number *", type:"NUMBER"],
 			[name:"Parameter Value *", type:"NUMBER"], [name:"Parameter Size", type:"NUMBER"]]
