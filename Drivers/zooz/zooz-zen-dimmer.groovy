@@ -11,6 +11,9 @@
 
 Changelog:
 
+## [2.0.4] - 2026-12-04 (@jtp10181)
+  - Promoted the 2.0.3 beta changes to a main release
+
 ## [2.0.3] BETA - 2025-05-04 (@jtp10181)
   - Added singleThreaded flag
   - Updated Library and common code
@@ -27,7 +30,7 @@ Changelog:
 
 ## [2.0.0] - 2023-12-09 (@jtp10181)
   - Rearranged functions and merged with library code
-  - Removed unnecessary association attrbiutes
+  - Removed unnecessary association attributes
   - Deprecated the childDevices and refreshParams commands
   - Added doubleTapped events for better Button Controller support
   - Flash command now remembers last rate as default
@@ -37,7 +40,7 @@ Changelog:
   - Set Level Duration supports up to 7,620s (127 mins) for ZEN30 v4
   - Brightness correction disabled when included in device firmware
   - Added possible workaround for Homekit integration issues (dimmers only)
-  - Added paramters 16 and 17 for ZEN21 v4.05
+  - Added parameters 16 and 17 for ZEN21 v4.05
 
 ## [1.6.4] - 2022-12-13 (@jtp10181)
   - Added Command to set any parameter (can be used in RM)
@@ -234,7 +237,7 @@ https://github.com/krlaframboise/SmartThings/tree/master/devicetypes/zooz/
 
 import groovy.transform.Field
 
-@Field static final String VERSION = "2.0.3"
+@Field static final String VERSION = "2.0.4"
 @Field static final String DRIVER = "Zooz-Dimmers"
 @Field static final String COMM_LINK = "https://community.hubitat.com/t/zooz-zen-switches-dimmers-advanced/58649"
 @Field static final Map deviceModelNames =
