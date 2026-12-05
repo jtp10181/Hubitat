@@ -5,7 +5,7 @@
   "dateReleased": "2026-12-04",
   "documentationLink": "https://github.com/jtp10181/Hubitat/tree/main/Drivers/zooz",
   "communityLink": "https://community.hubitat.com/t/zooz-zen-switches-dimmers-advanced/58649",
-  "releaseNotes": "Version [2.0.4] - 2026-12-04\n  - Promoted the 2.0.3 beta changes to main\n  - Added singleThreaded flag\n  - Updated Library and common code\n  - Updated support info link for 2.4.x platform\n  - Added option to set level to 0 when turned off\n  - Added parameters 33 and 34 for ZEN7x models and parameter 34 for ZEN30\n  - Added descriptions to all settings from Zooz docs\n  - Fixed Set Level command to work with mobile app v2\n  - Fixed Set Parameter command to work with new UI\n\nVersion [2.0.2] - 2023-12-10\n  - Set fallback log level to Info when not set yet\n  - Fixed issue where not actually disabling brightness correction",
+  "releaseNotes": "*BETA* [2.0.5.1] - 2026-12-04\n  - ONLY available if you have pre-release versions enabled in HPM\n  - Check community posts or source code for BETA changes\n\nVersion [2.0.4] - 2026-12-04\n  - Promoted the 2.0.3 beta changes to main\n  - Added singleThreaded flag\n  - Updated Library and common code\n  - Updated support info link for 2.4.x platform\n  - Added option to set level to 0 when turned off\n  - Added parameters 33 and 34 for ZEN7x models and parameter 34 for ZEN30\n  - Added descriptions to all settings from Zooz docs\n  - Fixed Set Level command to work with mobile app v2\n  - Fixed Set Parameter command to work with new UI\n\nVersion [2.0.2] - 2023-12-10\n  - Set fallback log level to Info when not set yet\n  - Fixed issue where not actually disabling brightness correction",
   "version": "2.0.4",
   "drivers": [
     {
@@ -16,7 +16,7 @@
       "betaLocation": "https://jtp10181.gateway.scarf.sh/beta-switches/zooz-zen-switch.groovy",
       "required": false,
       "version": "2.0.4",
-      "betaVersion": "2.0.3"
+      "betaVersion": "2.0.5.1"
     },
     {
       "id": "8aa273a7-8424-4aed-9d40-92aade1c5d73",
@@ -26,7 +26,7 @@
       "betaLocation": "https://jtp10181.gateway.scarf.sh/beta-switches/zooz-zen-dimmer.groovy",
       "required": false,
       "version": "2.0.4",
-      "betaVersion": "2.0.3"
+      "betaVersion": "2.0.5.1"
     },
     {
       "id": "fd30cdaf-f6e6-4d5f-bf27-82d0aed75649",
@@ -36,7 +36,7 @@
       "betaLocation": "https://jtp10181.gateway.scarf.sh/beta-switches/zooz-zen30-double-switch.groovy",
       "required": false,
       "version": "2.0.4",
-      "betaVersion": "2.0.3"
+      "betaVersion": "2.0.5.1"
     },
     {
       "id": "b026a8cb-aae5-46a1-89a4-09441e73916e",
