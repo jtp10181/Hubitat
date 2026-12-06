@@ -849,7 +849,7 @@ void refresh() {
 def on() {
 	logDebug "on..."
 	flashStop()
-	if (turningOn[device.id] + 1000 > now()) {
+	if (turningOn[device.id] > now()) {
 		logWarn "on() blocked, already adjusting"
 		return
 	}
@@ -864,7 +864,7 @@ def off() {
 
 def setLevel(level, duration = null) {
 	logDebug "setLevel($level, $duration)..."
-	turningOn[device.id] = now()
+	turningOn[device.id] = now() + 1000
 	return getSetLevelCmds(level, duration)
 }
 
