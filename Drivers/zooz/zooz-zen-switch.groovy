@@ -2,7 +2,7 @@
  *  Zooz ZEN On/Off Switches Universal
  *    - Model: ZEN21, ZEN23 - MINIMUM FIRMWARE 3.04 (to EOL)
  *    - Model: ZEN26 - MINIMUM FIRMWARE 2.03 (to EOL)
- *    - Model: ZEN71, ZEN73, ZEN76 - All Firmware (up to 3.50 / 2.30 / 3.50)
+ *    - Model: ZEN71, ZEN73, ZEN76 - All Firmware (up to 4.20 / 2.40 / 4.10)
  *    - Model: ZEN75 - All Firmware (up to 1.30)
  *
  *  For Support, Information, and Updates:
@@ -11,6 +11,14 @@
  *
 
 Changelog:
+
+## [2.0.5.2] BETA - 2026-12-08 (@jtp10181)
+  - Added firmware-specific settings for newer ZEN71, ZEN73, and ZEN76 firmware
+  - Added scene multi-tap and opposite-state LED color settings
+  - Added 3-way button scene events
+  - Added migration for legacy stored parameter values
+  - Added Sync Changes command to apply only out of sync preferences
+  - Improved physical and digital switch event detection
 
 ## [2.0.5.1] BETA - 2026-12-04 (@jtp10181)
   - Added support for the ZEN75 Heavy Duty Switch
@@ -247,7 +255,7 @@ https://github.com/krlaframboise/SmartThings/tree/master/devicetypes/zooz/
 
 import groovy.transform.Field
 
-@Field static final String VERSION = "2.0.5.1-beta"
+@Field static final String VERSION = "2.0.5.2-beta"
 @Field static final String DRIVER = "Zooz-Switches"
 @Field static final String COMM_LINK = "https://community.hubitat.com/t/zooz-zen-switches-dimmers-advanced/58649"
 @Field static final Map deviceModelNames = [
@@ -278,13 +286,15 @@ metadata {
 		capability "DoubleTapableButton"
 		capability "Flash"
 
+		command "syncChanges"
 		command "setLED", [
-			[name: "Select Color*", description: "ONLY for ZEN7x Series!", type: "ENUM", constraints: ledColorOptions]]
+			[name: "Select Color*", description: "ONLY for ZEN7x Series! ", type: "ENUM", constraints: ledColorOptions]]
 		command "setLEDMode", [
-			[name: "Select Mode*", description: "This Sets Parameter (#2)", type: "ENUM", constraints: ledModeCmdOptions]]
+			[name: "Select Mode*", description: "Sets the relevant parameter", type: "ENUM", constraints: ledModeCmdOptions]]
 		command "setParameter", [
 			[name: "Parameter Number *", type: "NUMBER"],
-			[name: "Parameter Value *", type: "NUMBER"], [name: "Parameter Size", type: "NUMBER"]]
+			[name: "Parameter Value *", type: "NUMBER"],
+			[name: "Parameter Size", description: "Size is optional for known parameters ", type: "NUMBER"]]
 
 		//DEBUGGING
 		//command "debugShowVars"
@@ -354,8 +364,8 @@ void debugShowVars() {
 @Field static final Map ledModeCmdOptions = [0: "Default", 1: "Reverse", 2: "Off", 3: "On"]
 @Field static final Map ledColorOptions = [0: "White", 1: "Blue", 2: "Green", 3: "Red"]
 
-//Device Profiles definitions for different firmware versions
-// A firmware version can match multiple profiles and the parameters will be combined in order
+//region *** Device Firmware Profiles ***
+// A firmware version can match multiple profiles and the parameters will be combined
 @Field static Map deviceFirmwareProfiles = [
 	"ZEN21": [
 		profiles    : [
@@ -384,9 +394,11 @@ void debugShowVars() {
 			// 2: 10.0-10.10 / 2.0-2.10  (added param 17)
 			fw2   : [name: 'zen71.2', minFirmware: 2.00, maxFirmware: 9.99],
 			fw10  : [name: 'zen71.2', minFirmware: 10.0, maxFirmware: 10.99],
-			// 3: 10.20-10.30 / 2.20-2.30 / 3.0-3.40  (added param 7, 18, 19)
+			// 3: 10.20-10.30 / 2.20-2.30 / 3.0-3.50  (added param 7, 18, 19)
 			fw220 : [name: 'zen71.3', minFirmware: 2.20, maxFirmware: 9.99],
 			fw1020: [name: 'zen71.3', minFirmware: 10.20, maxFirmware: 10.99],
+			// 4: 3.60 (added param 20, 21)
+			fw360 : [name: 'zen71.4', minFirmware: 3.60, maxFirmware: 9.99],
 		],
 		associations: [2: "Basic Set"]
 	],
@@ -404,6 +416,8 @@ void debugShowVars() {
 			fw10: [name: 'zen73.2', minFirmware: 10.0, maxFirmware: 10.99],
 			// 3: 2.0-2.30  (added param 18)
 			fw2 : [name: 'zen73.3', minFirmware: 2.0, maxFirmware: 9.99],
+			// 4: 2.40 (added param 19, 20)
+			fw240: [name: 'zen73.4', minFirmware: 2.40, maxFirmware: 9.99],
 		],
 		associations: [2: "Basic Set"]
 	],
@@ -413,16 +427,19 @@ void debugShowVars() {
 			// 2: 10.0-10.10 / 2.0-2.10  (added param 17)
 			fw2   : [name: 'zen76.2', minFirmware: 2.0, maxFirmware: 9.99],
 			fw10  : [name: 'zen76.2', minFirmware: 10.0, maxFirmware: 10.99],
-			// 3: 10.20- / 2.20-2.30 / 3.0-3.40  (added param 18)
+			// 3: 10.20+ / 2.20-2.30 / 3.0-3.50  (added param 18)
 			fw220 : [name: 'zen76.3', minFirmware: 2.20, maxFirmware: 9.99],
 			fw1020: [name: 'zen76.3', minFirmware: 10.20, maxFirmware: 10.99],
+			// 4: 3.60 (added param 19, 20)
+			fw360 : [name: 'zen76.4', minFirmware: 3.60, maxFirmware: 9.99],
 		],
 		associations: [2: "Basic Set"]
 	],
 ]
+//endregion
 
-//Parameter definitions for different profiles
-// These can be stacked using the firmware versions above to avoid redundancy
+//region *** Parameter Mappings ***
+// These can be additive (stacked) using the firmware versions above to avoid redundancy
 // Set a parameter to null to remove it from the profile (if it was in a previous profile)
 @Field static Map profileParams = [
 	//ZEN21 Parameters
@@ -444,11 +461,12 @@ void debugShowVars() {
 	'zen26.2': [14: 'sceneMapping', 15: 'paddleProgramming'],
 
 	//ZEN71 Parameters
-	'zen71.1': [1 : 'paddleControl', 2: 'ledMode', 3: 'autoOffInterval', 5: 'autoOnInterval',
-				8 : 'powerFailure', 9: 'sceneControl', 11: 'loadControl', 12: 'threeWaySwitchType', 13: 'smartBulbBehavior',
+	'zen71.1': [1 : 'paddleControl', 2: 'ledMode', 3: 'autoOffInterval', 5: 'autoOnInterval', 8: 'powerFailure',
+				9 : 'sceneControl', 11: 'loadControl', 12: 'threeWaySwitchType', 13: 'smartBulbBehavior',
 				14: 'ledColor', 15: 'ledBrightness', 16: 'statusReports'],
 	'zen71.2': [17: 'paddleProgramming'],
 	'zen71.3': [7: 'associationReports', 18: 'sceneControl3w', 19: 'ledFlash'],
+	'zen71.4': [20: 'sceneMultiTap', 21: 'ledColorOpposite'],
 
 	//ZEN75 Parameters
 	'zen75.1': [1 : 'paddleControl', 2: 'ledMode', 3: 'autoOffInterval', 5: 'autoOnInterval',
@@ -463,6 +481,7 @@ void debugShowVars() {
 				13: 'smartBulbBehavior', 14: 'ledColor', 15: 'ledBrightness', 16: 'statusReports'],
 	'zen73.2': [17: 'paddleProgramming'],
 	'zen73.3': [17: 'paddleProgramming', 18: 'ledFlash'],
+	'zen73.4': [19: 'sceneMultiTap', 20: 'ledColorOpposite'],
 
 	//ZEN76 Parameters
 	'zen76.1': [1 : 'paddleControl', 2: 'ledMode', 3: 'autoOffInterval', 5: 'autoOnInterval',
@@ -470,9 +489,13 @@ void debugShowVars() {
 				13: 'smartBulbBehavior', 14: 'ledColor', 15: 'ledBrightness', 16: 'statusReports'],
 	'zen76.2': [17: 'paddleProgramming'],
 	'zen76.3': [18: 'ledFlash'],
+	'zen76.4': [19: 'sceneMultiTap', 20: 'ledColorOpposite'],
 ]
+//endregion
 
-//Parameters Definitions
+//region *** Parameter Definitions ***
+// This will determine the order they are displayed on the settings page
+// Parameter numbers and firmware availability are defined in the device profiles above
 // Secondary definitions can be created with a unique key and then define the name within
 // This is useful if a parameter has totally different descriptions or options for different models
 @Field static Map<String, Map> paramDefinitions = [
@@ -493,43 +516,49 @@ void debugShowVars() {
 		title      : "LED Indicator Color",
 		description: "Choose the color of the LED indicator.",
 		size       : 1, defaultVal: 1,
-		options    : [:], //ledColorOptions
+		options    : [:] // ledColorOptions
 	],
 	ledColorOpposite  : [
 		title      : "LED Indicator Multi-Color",
-		description: "Choose an LED color instead of off when Parameter 2 is set to LED On When Switch Off or LED On When Switch On.",
+		description: "Choose the color of the LED indicator in opposite switch state (instead of LED being off) when the LED indicator mode (parameter 2) is set to values 0 or 1.",
 		size       : 1, defaultVal: 0,
-		options    : [0: "Off", 1: "White", 2: "Blue", 3: "Green", 4: "Red"],
+		options    : [0: "Off", 1: "White", 2: "Blue", 3: "Green", 4: "Red"]
 	],
 	ledBrightness     : [
 		title      : "LED Indicator Brightness",
 		description: "Choose the LED indicator's brightness level.",
 		size       : 1, defaultVal: 1,
-		options    : [0: "Bright (100%)", 1: "Medium (60%)", 2: "Low (30%)"],
+		options    : [0: "Bright (100%)", 1: "Medium (60%)", 2: "Low (30%)"]
+	],
+	ledFlash          : [
+		title      : "LED Indicator Flash On Changes",
+		description: "Choose if the LED should flash whenever a parameter is adjusted on the device to confirm the change.",
+		size       : 1, defaultVal: 0,
+		options    : [0: "Flash Enabled", 1: "Flash Disabled"]
 	],
 	autoOffEnabled    : [
 		title  : "Auto Turn-Off Timer Enabled",
 		size   : 1, defaultVal: 0,
 		options: [0: "Disabled", 1: "Enabled"],
-		hidden : true,
+		hidden : true
 	],
 	autoOffInterval   : [
 		title      : "Auto Turn-Off Timer",
 		description: "Auto-off timer will automatically turn the dimmer off after x minutes once it has been turned on.",
 		size       : 4, defaultVal: 0,
-		options    : [:], //autoOnOffIntervalOptions
+		options    : [:] // autoOnOffIntervalOptions
 	],
 	autoOnEnabled     : [
 		title  : "Auto Turn-On Timer Enabled",
 		size   : 1, defaultVal: 0,
 		options: [0: "Disabled", 1: "Enabled"],
-		hidden : true,
+		hidden : true
 	],
 	autoOnInterval    : [
 		title      : "Auto Turn-On Timer",
 		description: "Auto-on timer will automatically turn the dimmer on after x minutes once it has been turned off.",
 		size       : 4, defaultVal: 0,
-		options    : [:], //autoOnOffIntervalOptions
+		options    : [:] // autoOnOffIntervalOptions
 	],
 	powerFailure      : [
 		title      : "Status After Power Failure",
@@ -541,49 +570,43 @@ void debugShowVars() {
 		title      : "Scene Control Events",
 		description: "Enable scene control functionality for quick push and multi-tap triggers.",
 		size       : 1, defaultVal: 0,
-		options    : [0: "Disabled", 1: "Enabled"],
+		options    : [0: "Disabled", 1: "Enabled"]
 	],
 	sceneMultiTap     : [
 		title      : "Scene Control Multi-Tap",
 		description: "Disable multi-tap scene control so that only single taps report via central scene.",
 		size       : 1, defaultVal: 0,
-		options    : [0: "Enabled", 1: "Disabled"],
+		options    : [0: "Enabled", 1: "Disabled"]
 	],
 	sceneControl3w    : [
 		title      : "Scene Control Events From 3-Way",
 		description: "Enable scene control functionality from a mechanical switch connected in a direct 3-way",
 		size       : 1, defaultVal: 0,
-		options    : [0: "Disabled", 1: "Enabled"],
+		options    : [0: "Disabled", 1: "Enabled"]
 	],
 	loadControl       : [
 		title      : "Load Control (Smart Bulb Mode)",
 		description: "Enable or disable physical and Z-Wave on/off control. Disable both physical paddle and Z-Wave control for smart bulbs (use central scene triggers). Scene control and other functionality will still be available from paddles.",
 		size       : 1, defaultVal: 1,
-		options    : [1: "Enable Paddle and Z-Wave", 0: "Disable Paddle Control", 2: "Disable Paddle and Z-Wave Control"],
+		options    : [1: "Enable Paddle and Z-Wave", 0: "Disable Paddle Control", 2: "Disable Paddle and Z-Wave Control"]
 	],
 	smartBulbBehavior : [
 		title      : "Disabled Load Behavior",
 		description: "Set reporting behavior for disabled physical control of the load connected to the dimmer (smart bulb mode).",
 		size       : 1, defaultVal: 0,
-		options    : [0: "Reports Status & Changes LED", 1: "Doesn't Report Status or Change LED"],
+		options    : [0: "Reports Status & Changes LED", 1: "Doesn't Report Status or Change LED"]
 	],
 	threeWaySwitchType: [
 		title      : "3-Way Switch Type",
 		description: "Choose the type of 3-way switch you want to use with this dimmer.",
 		size       : 1, defaultVal: 0,
-		options    : [0: "Toggle On/Off Switch", 1: "Momentary Switch"],
+		options    : [0: "Toggle On/Off Switch", 1: "Momentary Switch"]
 	],
 	paddleProgramming : [
 		title      : "Paddle Programming",
 		description: "Set programming functionality on the switch paddles. If this setting is disabled, then inclusion, exclusion, smart bulb mode no longer work when switch paddles are activated (factory reset and scene control will still work). This allows 3x tap to work better.",
 		size       : 1, defaultVal: 0,
-		options    : [0: "Enabled", 1: "Disabled"],
-	],
-	ledFlash          : [
-		title      : "LED Indicator Flash On Changes",
-		description: "Choose if the LED should flash whenever a parameter is adjusted on the device to confirm the change.",
-		size       : 1, defaultVal: 0,
-		options    : [0: "Flash Enabled", 1: "Flash Disabled"],
+		options    : [0: "Enabled", 1: "Disabled"]
 	],
 	associationReports: [
 		title      : "Association Reports",
@@ -596,22 +619,23 @@ void debugShowVars() {
 			10: "10: Physical On 3-Way Switch / Timer", 11: "11: Physical On ZEN / 3-Way Switch / Timer", 12: "12: Z-Wave Command From Hub / Timer",
 			13: "13: Physical On ZEN / Z-Wave Command / Timer", 14: "14: Physical On ZEN / 3-Way Switch / Z-Wave Command / Timer",
 			15: "15: All Of The Above"
-		],
+		]
 	],
 	//Hidden Settings to set Defaults
 	sceneMapping      : [
 		title  : "Central Scene Mapping",
 		size   : 1, defaultVal: 0,
 		options: [0: "Up is Scene 2, Down is Scene 1", 1: "Up is Scene 1, Down is Scene 2"],
-		hidden : true,
+		hidden : true
 	],
 	statusReports     : [
 		title  : "All Reports Use SwitchBinary",
 		size   : 1, defaultVal: 0,
 		options: [0: "Disabled", 1: "Enabled"],
-		hidden : true,
-	],
+		hidden : true
+	]
 ]
+//endregion
 
 //Set Command Class Versions
 @Field static final Map commandClassVersions = [
@@ -661,8 +685,8 @@ void configure() {
 	state.driverVersion = VERSION
 
 	updateSyncingStatus(8)
-	runIn(1, executeRefreshCmds)
-	runIn(4, executeConfigureCmds)
+	runIn(1, 'executeRefreshCmds')
+	runIn(4, 'executeConfigureCmds')
 }
 
 void updated() {
@@ -670,7 +694,7 @@ void updated() {
 	checkLogLevel()   //Checks and sets scheduled turn off
 	isCheckInDisabled()   //Unschedules if daily checkIn is disabled
 
-	runIn(1, executeConfigureCmds)
+	runIn(1, 'executeConfigureCmds')
 }
 
 void refresh() {
@@ -713,7 +737,7 @@ void flash(rateToFlash = null) {
 	logInfo "Flashing started with rate of ${rateToFlash}ms"
 
 	//Start the flashing
-	runIn(maxRun, flashStop, [data: true])
+	runIn(maxRun, 'flashStop', [data: true])
 	flashHandler(rateToFlash)
 }
 
@@ -723,7 +747,7 @@ void flashStop(Boolean turnOn = false) {
 		unschedule("flashHandler")
 		unschedule("flashStop")
 		state.remove("flashNext")
-		if (turnOn) { runIn(1, on) }
+		if (turnOn) { runIn(1, 'on') }
 	}
 }
 
@@ -731,13 +755,13 @@ void flashHandler(Integer rateToFlash) {
 	if (state.flashNext == "on") {
 		logDebug "Flash On"
 		state.flashNext = "off"
-		runInMillis(rateToFlash, flashHandler, [data: rateToFlash])
+		runInMillis(rateToFlash, 'flashHandler', [data: rateToFlash])
 		sendCommands(getOnOffCmds(0xFF))
 	}
 	else if (state.flashNext == "off") {
 		logDebug "Flash Off"
 		state.flashNext = "on"
-		runInMillis(rateToFlash, flashHandler, [data: rateToFlash])
+		runInMillis(rateToFlash, 'flashHandler', [data: rateToFlash])
 		sendCommands(getOnOffCmds(0x00))
 	}
 }
@@ -784,6 +808,32 @@ void refreshParams() {
 	}
 
 	if (cmds) sendCommands(cmds)
+}
+
+void syncChanges() {
+	Integer syncCounter = 0
+	logInfo "Checking for parameters that need to be synced"
+
+	configParams.each { param ->
+		Integer paramVal = getParamValueAdj(param)
+		Integer storedVal = getParamStoredValue(param.num)
+
+		if (paramVal != null && storedVal != paramVal) {
+			String paramOptName = param.options?.get(paramVal) ?: ''
+			String storedOptName = param.options?.get(storedVal) ?: ''
+			if (paramOptName) paramOptName = " (${paramOptName})"
+			if (storedOptName) storedOptName = " (${storedOptName})"
+			logInfo "${param.title} (#${param.num} ${param.name}); Preferences Value: ${paramVal}${paramOptName} ---> Device Value: ${storedVal}${storedOptName}"
+			syncCounter++
+		}
+	}
+	if (syncCounter > 0) {
+		logInfo "Syncing (${syncCounter}) parameters using their preferences values"
+	} else {
+		logInfo "All Parameters are in Sync"
+	}
+
+	runIn(1, 'executeConfigureCmds')
 }
 
 def setParameter(paramNum, value, size = null) {
@@ -905,12 +955,16 @@ void zwaveEvent(hubitat.zwave.commands.basicv1.BasicReport cmd, ep = 0) {
 
 void zwaveEvent(hubitat.zwave.commands.switchbinaryv1.SwitchBinaryReport cmd, ep = 0) {
 	logTrace "${cmd} (ep ${ep})"
-	sendSwitchEvents(cmd.value, "digital", ep)
-}
 
-void zwaveEvent(hubitat.zwave.commands.switchmultilevelv2.SwitchMultilevelReport cmd, ep = 0) {
-	logTrace "${cmd} (ep ${ep})"
-	sendSwitchEvents(cmd.value, "digital", ep)
+	String type = 'physical'
+	if (now() < (state.lastDigital ?: 0) + 3000) {
+		type = state.isDigital
+		state.remove('isDigital')
+	}
+
+	if (type == 'physical') flashStop()
+
+	sendSwitchEvents(cmd.value, type, ep)
 }
 
 void zwaveEvent(hubitat.zwave.commands.centralscenev3.CentralSceneNotification cmd, ep = 0) {
@@ -923,6 +977,7 @@ void zwaveEvent(hubitat.zwave.commands.centralscenev3.CentralSceneNotification c
 		logTrace "Scene Reversed: ${cmd}"
 	}
 
+	Integer btnMultiplier = 2
 	Map sceneEvt = [name: "", value: cmd.sceneNumber, desc: "", type: "physical", isStateChange: true]
 	String actionType = ''
 	String btnVal = ''
@@ -933,6 +988,12 @@ void zwaveEvent(hubitat.zwave.commands.centralscenev3.CentralSceneNotification c
 			break
 		case 2:
 			actionType = "down"
+			break
+		case 3:
+			//Bump this to buttons 11-15
+			actionType = "3way"
+			sceneEvt.value = 11
+			btnMultiplier = 1
 			break
 		default:
 			logDebug "Unknown sceneNumber: ${cmd}"
@@ -960,7 +1021,7 @@ void zwaveEvent(hubitat.zwave.commands.centralscenev3.CentralSceneNotification c
 			break
 		case { it >= 3 && it <= 6 }:
 			sceneEvt.name = "pushed"
-			sceneEvt.value = cmd.sceneNumber + (2 * (cmd.keyAttributes - 2))
+			sceneEvt.value = sceneEvt.value + (btnMultiplier * (cmd.keyAttributes - 2))
 			btnVal = "${actionType} ${cmd.keyAttributes - 1}x"
 			break
 		default:
@@ -1009,7 +1070,6 @@ void sendBasicButtonEvent(buttonId, String name) {
  *******************************************************************/
 void executeConfigureCmds() {
 	logDebug "executeConfigureCmds..."
-
 	List<String> cmds = []
 
 	if (!firmwareVersion || !state.deviceModel) {
@@ -1039,11 +1099,13 @@ void executeRefreshCmds() {
 	if (state.resyncAll || !firmwareVersion || !state.deviceModel) {
 		cmds << mfgSpecificGetCmd()
 		cmds << versionGetCmd()
-		runIn(3, checkSceneReverse)
+		runIn(3, 'checkSceneReverse')
 	}
 
 	cmds << switchBinaryGetCmd()
 
+	state.lastDigital = now()
+	state.isDigital = 'refresh'
 	sendCommands(cmds)
 }
 
@@ -1083,6 +1145,8 @@ List getConfigureAssocsCmds(Boolean logging = false) {
 }
 
 String getOnOffCmds(val, Integer endPoint = 0) {
+	state.lastDigital = now()
+	state.isDigital = 'digital'
 	return switchBinarySetCmd(val ? 0xFF : 0x00, endPoint)
 }
 
@@ -1424,6 +1488,7 @@ String multiChannelCmd(hubitat.zwave.Command cmd, ep) {
  --- Reworked saving/restoring of important states during clearVariables
  --- Updated formatting and help info for 2.4.x platform
  2026-11-26 - Split from Z-Wave library; refactored parameter profiles/storage, association settings, and support info
+ 2026-12-08 - Added migration for legacy stored parameter values
 
  *******************************************************************/
 
@@ -1445,40 +1510,47 @@ library(
  *******************************************************************/
 
 /*** Parameter Store Map Functions ***/
+//Using Data (Map) instead of State Variables
 @Field static Map<String, Map> configsList = new java.util.concurrent.ConcurrentHashMap()
 Integer getParamStoredValue(Integer paramNum) {
-	//Using Data (Map) instead of State Variables
-	Map configsMap = getParamStoredMap()
-	return safeToInt(configsMap[paramNum], null)
+	return safeToInt(paramStoredMap[paramNum], null)
 }
 
 void setParamStoredValue(Integer paramNum, Number value) {
-	//Using Data (Map) instead of State Variables
-	TreeMap configsMap = getParamStoredMap()
-	configsMap[paramNum] = value
+	getParamStoredMap()  //Ensure the map is initialized
 	configsList[device.id][paramNum] = value
 }
 
 Map getParamStoredMap() {
 	TreeMap configsMap = configsList[device.id]
 	if (configsMap == null) {
-		Map configsMapJson = [:]
-		String configsJson = device.getDataValue("configVals")
-		if (configsJson) {
+		Map configsMapRaw = [:]
+		String configsRaw = device.getDataValue("configVals")
+		if (configsRaw) {
 			try {
-				configsMapJson = (new JsonSlurper().parseText(configsJson)) as TreeMap
+				configsMapRaw = (new JsonSlurper().parseText(configsRaw)) as Map
+				logDebug "Loaded configVals from JSON"
 			}
 			catch (Exception e) {
-				logWarn("Clearing Invalid configVals: ${e}")
-				device.removeDataValue("configVals")
+				try {
+					//Try to parse legacy string from map.inspect()
+					String match = (configsRaw =~ /\[(.*)\]/)[0][1]
+					configsMapRaw = match.split(',').collectEntries { it.split(':').collect { it.trim() as Integer } }
+					logDebug "Loaded configVals from Map String"
+					runIn(2, "setParamStoredMap")  //Save back as JSON
+				}
+				catch (Exception e2) {
+					logErr("Clearing Invalid configVals: ${configsRaw}; JsonSlurper: ${e}; Legacy: ${e2}")
+					device.removeDataValue("configVals")
+				}
 			}
 		}
 
 		//Convert the keys to Integers since they are Strings in JSON
 		configsMap = new TreeMap()
-		configsMapJson.each { key, value ->
+		configsMapRaw.each { key, value ->
 			Integer paramNum = safeToInt(key, null)
-			configsMap[paramNum] = value
+			if (paramNum != null) configsMap[paramNum] = value
 		}
 
 		configsList[device.id] = configsMap
@@ -1486,7 +1558,7 @@ Map getParamStoredMap() {
 	return configsMap
 }
 
-void setConfigVals() {
+void setParamStoredMap() {
 	TreeMap configsMap = getParamStoredMap()
 	String configJson = JsonOutput.toJson(configsMap) as String
 	device.updateDataValue("configVals", configJson)
@@ -1575,7 +1647,7 @@ List<Map> getConfigParams() {
 
 	//Try to get device model if not set
 	if (devModel) { verifyParamsList() }
-	else { runInMillis(200, setDevModel) }
+	else { runInMillis(200, 'setDevModel') }
 	//Bail out if unknown device
 	if (!devModel || devModel == "UNK00") return []
 
@@ -1710,7 +1782,7 @@ Map getAutoOnOffIntervalOptions() {
 
 /*** Other Helper Functions ***/
 void updateSyncingStatus(Integer delay = 2) {
-	runIn(delay, refreshSyncStatus)
+	runIn(delay, 'refreshSyncStatus')
 	sendEvent(name: "syncStatus", value: "Syncing...")
 }
 
@@ -1718,7 +1790,7 @@ void refreshSyncStatus() {
 	Integer changes = pendingChanges
 	sendEvent(name: "syncStatus", value: (changes ? "${changes} Pending Changes" : "Synced"))
 	if (changes == 0 && state.deviceSync) { state.remove("deviceSync") }
-	setConfigVals()
+	setParamStoredMap()
 }
 
 boolean isCheckInDisabled() {
@@ -1736,7 +1808,7 @@ void updateLastCheckIn() {
 	Long allowedMil = 24 * 60 * 60 * 1000   //24 Hours
 	if (lastExecuted + allowedMil <= nowDate.time) {
 		state.lastCheckInTime = nowDate.time
-		if (lastExecuted) runIn(2, doCheckIn)
+		if (lastExecuted) runIn(2, 'doCheckIn')
 		scheduleCheckIn()
 	}
 }
@@ -1744,7 +1816,7 @@ void updateLastCheckIn() {
 void scheduleCheckIn() {
 	if (isCheckInDisabled()) return
 	unschedule("doCheckIn")
-	runIn(86340, doCheckIn)
+	runIn(86340, "doCheckIn")
 }
 
 void doCheckIn() {
@@ -1803,7 +1875,7 @@ void clearVariables() {
 	state.clear()
 
 	//Clear Config Data
-	configsList["${device.id}"] = [:]
+	configsList[device.id] = [:]
 	device.removeDataValue("configVals")
 	//Clear Data from other Drivers
 	device.removeDataValue("zwaveAssociationG1")
@@ -1880,19 +1952,19 @@ List convertHexListToIntList(String[] hexList) {
 
 Integer convertLevel(level, userLevel = false) {
 	if (levelCorrection) {
-		Integer brightmax = getParamValue("maximumBrightness")
-		Integer brightmin = getParamValue("minimumBrightness")
-		brightmax = (brightmax == 99) ? 100 : brightmax
-		brightmin = (brightmin == 1) ? 0 : brightmin
+		Integer brightMax = getParamValue("maximumBrightness")
+		Integer brightMin = getParamValue("minimumBrightness")
+		brightMax = (brightMax == 99) ? 100 : brightMax
+		brightMin = (brightMin == 1) ? 0 : brightMin
 
 		//Prevent divide by zero or negatives if max <= min somehow
-		Integer brightnessRange = validateRange(brightmax - brightmin, 100, 1, 100)
+		Integer brightnessRange = validateRange(brightMax - brightMin, 100, 1, 100)
 
 		if (userLevel) {
 			//This converts what the user selected into a physical level within the min/max range
-			level = (brightnessRange * (level / 100)) + brightmin
+			level = (brightnessRange * (level / 100)) + brightMin
 			state.levelActual = level
-			level = validateRange(Math.round(level), brightmax, brightmin, brightmax)
+			level = validateRange(Math.round(level), brightMax, brightMin, brightMax)
 		} else {
 			//This takes the true physical level and converts to what we want to show to the user
 			if (Math.round(state.levelActual ?: 0) == level) {
@@ -1901,7 +1973,7 @@ Integer convertLevel(level, userLevel = false) {
 				state.levelActual = level
 			}
 
-			level = ((level - brightmin) / brightnessRange) * 100
+			level = ((level - brightMin) / brightnessRange) * 100
 			level = validateRange(Math.round(level), 100, 1, 100)
 		}
 	}
@@ -1923,13 +1995,13 @@ Integer validateRange(val, Integer defaultVal, Integer lowVal, Integer highVal) 
 	}
 }
 
-Integer safeToInt(val, defaultVal=0) {
+Integer safeToInt(val, defaultVal = 0) {
 	if ("${val}"?.isInteger())		{ return "${val}".toInteger() }
 	else if ("${val}"?.isNumber())	{ return "${val}".toDouble()?.round() }
 	else { return defaultVal }
 }
 
-BigDecimal safeToDec(val, defaultVal=0, roundTo=-1) {
+BigDecimal safeToDec(val, defaultVal = 0, roundTo = -1) {
 	BigDecimal decVal = "${val}"?.isNumber() ? "${val}".toBigDecimal() : defaultVal
 	if (roundTo == 0)		{ decVal = Math.round(decVal) }
 	else if (roundTo > 0)	{ decVal = decVal.setScale(roundTo, BigDecimal.ROUND_HALF_UP).stripTrailingZeros() }
@@ -1947,7 +2019,7 @@ Boolean isDuplicateCommand(Long lastExecuted, Long allowedMil) {
  *******************************************************************/
 //Logging Level Options
 @Field static final Map LOG_LEVELS = [0: "Error", 1: "Warn", 2: "Info", 3: "Debug", 4: "Trace"]
-@Field static final Map LOG_TIMES = [0: "Indefinitely", 30: "30 Minutes", 60: "1 Hour", 120: "2 Hours",
+@Field static final Map LOG_TIMES = [0  : "Indefinitely", 30: "30 Minutes", 60: "1 Hour", 120: "2 Hours",
 									 180: "3 Hours", 360: "6 Hours", 720: "12 Hours", 1440: "24 Hours"]
 
 /*//Command to set log level, OPTIONAL. Can be copied to driver or uncommented here
@@ -1986,7 +2058,7 @@ void checkLogLevel(Map levelInfo = [level: null, time: null]) {
 	String logMsg = "Logging Level is: ${LOG_LEVELS[levelInfo.level]} (${levelInfo.level})"
 	if (levelInfo.level >= 3 && levelInfo.time > 0) {
 		logMsg += " for ${LOG_TIMES[levelInfo.time]}"
-		runIn(60 * levelInfo.time, logsOff)
+		runIn(60 * levelInfo.time, 'logsOff')
 	}
 	logInfo(logMsg)
 

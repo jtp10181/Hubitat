@@ -18,6 +18,7 @@
  --- Reworked saving/restoring of important states during clearVariables
  --- Updated formatting and help info for 2.4.x platform
  2026-11-26 - Split from Z-Wave library; refactored parameter profiles/storage, association settings, and support info
+ 2026-12-08 - Added migration for legacy stored parameter values
 
  *******************************************************************/
 
@@ -39,40 +40,47 @@ library(
  *******************************************************************/
 
 /*** Parameter Store Map Functions ***/
+//Using Data (Map) instead of State Variables
 @Field static Map<String, Map> configsList = new java.util.concurrent.ConcurrentHashMap()
 Integer getParamStoredValue(Integer paramNum) {
-	//Using Data (Map) instead of State Variables
-	Map configsMap = getParamStoredMap()
-	return safeToInt(configsMap[paramNum], null)
+	return safeToInt(paramStoredMap[paramNum], null)
 }
 
 void setParamStoredValue(Integer paramNum, Number value) {
-	//Using Data (Map) instead of State Variables
-	TreeMap configsMap = getParamStoredMap()
-	configsMap[paramNum] = value
+	getParamStoredMap()  //Ensure the map is initialized
 	configsList[device.id][paramNum] = value
 }
 
 Map getParamStoredMap() {
 	TreeMap configsMap = configsList[device.id]
 	if (configsMap == null) {
-		Map configsMapJson = [:]
-		String configsJson = device.getDataValue("configVals")
-		if (configsJson) {
+		Map configsMapRaw = [:]
+		String configsRaw = device.getDataValue("configVals")
+		if (configsRaw) {
 			try {
-				configsMapJson = (new JsonSlurper().parseText(configsJson)) as TreeMap
+				configsMapRaw = (new JsonSlurper().parseText(configsRaw)) as Map
+				logDebug "Loaded configVals from JSON"
 			}
 			catch (Exception e) {
-				logWarn("Clearing Invalid configVals: ${e}")
-				device.removeDataValue("configVals")
+				try {
+					//Try to parse legacy string from map.inspect()
+					String match = (configsRaw =~ /\[(.*)\]/)[0][1]
+					configsMapRaw = match.split(',').collectEntries { it.split(':').collect { it.trim() as Integer } }
+					logDebug "Loaded configVals from Map String"
+					runIn(2, "setParamStoredMap")  //Save back as JSON
+				}
+				catch (Exception e2) {
+					logErr("Clearing Invalid configVals: ${configsRaw}; JsonSlurper: ${e}; Legacy: ${e2}")
+					device.removeDataValue("configVals")
+				}
 			}
 		}
 
 		//Convert the keys to Integers since they are Strings in JSON
 		configsMap = new TreeMap()
-		configsMapJson.each { key, value ->
+		configsMapRaw.each { key, value ->
 			Integer paramNum = safeToInt(key, null)
-			configsMap[paramNum] = value
+			if (paramNum != null) configsMap[paramNum] = value
 		}
 
 		configsList[device.id] = configsMap
@@ -80,7 +88,7 @@ Map getParamStoredMap() {
 	return configsMap
 }
 
-void setConfigVals() {
+void setParamStoredMap() {
 	TreeMap configsMap = getParamStoredMap()
 	String configJson = JsonOutput.toJson(configsMap) as String
 	device.updateDataValue("configVals", configJson)
@@ -169,7 +177,7 @@ List<Map> getConfigParams() {
 
 	//Try to get device model if not set
 	if (devModel) { verifyParamsList() }
-	else { runInMillis(200, setDevModel) }
+	else { runInMillis(200, 'setDevModel') }
 	//Bail out if unknown device
 	if (!devModel || devModel == "UNK00") return []
 
@@ -304,7 +312,7 @@ Map getAutoOnOffIntervalOptions() {
 
 /*** Other Helper Functions ***/
 void updateSyncingStatus(Integer delay = 2) {
-	runIn(delay, refreshSyncStatus)
+	runIn(delay, 'refreshSyncStatus')
 	sendEvent(name: "syncStatus", value: "Syncing...")
 }
 
@@ -312,7 +320,7 @@ void refreshSyncStatus() {
 	Integer changes = pendingChanges
 	sendEvent(name: "syncStatus", value: (changes ? "${changes} Pending Changes" : "Synced"))
 	if (changes == 0 && state.deviceSync) { state.remove("deviceSync") }
-	setConfigVals()
+	setParamStoredMap()
 }
 
 boolean isCheckInDisabled() {
@@ -330,7 +338,7 @@ void updateLastCheckIn() {
 	Long allowedMil = 24 * 60 * 60 * 1000   //24 Hours
 	if (lastExecuted + allowedMil <= nowDate.time) {
 		state.lastCheckInTime = nowDate.time
-		if (lastExecuted) runIn(2, doCheckIn)
+		if (lastExecuted) runIn(2, 'doCheckIn')
 		scheduleCheckIn()
 	}
 }
@@ -338,7 +346,7 @@ void updateLastCheckIn() {
 void scheduleCheckIn() {
 	if (isCheckInDisabled()) return
 	unschedule("doCheckIn")
-	runIn(86340, doCheckIn)
+	runIn(86340, "doCheckIn")
 }
 
 void doCheckIn() {
@@ -397,7 +405,7 @@ void clearVariables() {
 	state.clear()
 
 	//Clear Config Data
-	configsList["${device.id}"] = [:]
+	configsList[device.id] = [:]
 	device.removeDataValue("configVals")
 	//Clear Data from other Drivers
 	device.removeDataValue("zwaveAssociationG1")
@@ -474,19 +482,19 @@ List convertHexListToIntList(String[] hexList) {
 
 Integer convertLevel(level, userLevel = false) {
 	if (levelCorrection) {
-		Integer brightmax = getParamValue("maximumBrightness")
-		Integer brightmin = getParamValue("minimumBrightness")
-		brightmax = (brightmax == 99) ? 100 : brightmax
-		brightmin = (brightmin == 1) ? 0 : brightmin
+		Integer brightMax = getParamValue("maximumBrightness")
+		Integer brightMin = getParamValue("minimumBrightness")
+		brightMax = (brightMax == 99) ? 100 : brightMax
+		brightMin = (brightMin == 1) ? 0 : brightMin
 
 		//Prevent divide by zero or negatives if max <= min somehow
-		Integer brightnessRange = validateRange(brightmax - brightmin, 100, 1, 100)
+		Integer brightnessRange = validateRange(brightMax - brightMin, 100, 1, 100)
 
 		if (userLevel) {
 			//This converts what the user selected into a physical level within the min/max range
-			level = (brightnessRange * (level / 100)) + brightmin
+			level = (brightnessRange * (level / 100)) + brightMin
 			state.levelActual = level
-			level = validateRange(Math.round(level), brightmax, brightmin, brightmax)
+			level = validateRange(Math.round(level), brightMax, brightMin, brightMax)
 		} else {
 			//This takes the true physical level and converts to what we want to show to the user
 			if (Math.round(state.levelActual ?: 0) == level) {
@@ -495,7 +503,7 @@ Integer convertLevel(level, userLevel = false) {
 				state.levelActual = level
 			}
 
-			level = ((level - brightmin) / brightnessRange) * 100
+			level = ((level - brightMin) / brightnessRange) * 100
 			level = validateRange(Math.round(level), 100, 1, 100)
 		}
 	}
@@ -517,13 +525,13 @@ Integer validateRange(val, Integer defaultVal, Integer lowVal, Integer highVal) 
 	}
 }
 
-Integer safeToInt(val, defaultVal=0) {
+Integer safeToInt(val, defaultVal = 0) {
 	if ("${val}"?.isInteger())		{ return "${val}".toInteger() }
 	else if ("${val}"?.isNumber())	{ return "${val}".toDouble()?.round() }
 	else { return defaultVal }
 }
 
-BigDecimal safeToDec(val, defaultVal=0, roundTo=-1) {
+BigDecimal safeToDec(val, defaultVal = 0, roundTo = -1) {
 	BigDecimal decVal = "${val}"?.isNumber() ? "${val}".toBigDecimal() : defaultVal
 	if (roundTo == 0)		{ decVal = Math.round(decVal) }
 	else if (roundTo > 0)	{ decVal = decVal.setScale(roundTo, BigDecimal.ROUND_HALF_UP).stripTrailingZeros() }
@@ -541,7 +549,7 @@ Boolean isDuplicateCommand(Long lastExecuted, Long allowedMil) {
  *******************************************************************/
 //Logging Level Options
 @Field static final Map LOG_LEVELS = [0: "Error", 1: "Warn", 2: "Info", 3: "Debug", 4: "Trace"]
-@Field static final Map LOG_TIMES = [0: "Indefinitely", 30: "30 Minutes", 60: "1 Hour", 120: "2 Hours",
+@Field static final Map LOG_TIMES = [0  : "Indefinitely", 30: "30 Minutes", 60: "1 Hour", 120: "2 Hours",
 									 180: "3 Hours", 360: "6 Hours", 720: "12 Hours", 1440: "24 Hours"]
 
 /*//Command to set log level, OPTIONAL. Can be copied to driver or uncommented here
@@ -580,7 +588,7 @@ void checkLogLevel(Map levelInfo = [level: null, time: null]) {
 	String logMsg = "Logging Level is: ${LOG_LEVELS[levelInfo.level]} (${levelInfo.level})"
 	if (levelInfo.level >= 3 && levelInfo.time > 0) {
 		logMsg += " for ${LOG_TIMES[levelInfo.time]}"
-		runIn(60 * levelInfo.time, logsOff)
+		runIn(60 * levelInfo.time, 'logsOff')
 	}
 	logInfo(logMsg)
 
