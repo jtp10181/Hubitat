@@ -1,6 +1,6 @@
 /*  
  *  Zooz ZSE44 Temperature Humidity XS Sensor
- *    - Model: ZSE44 - MINIMUM FIRMWARE 1.10
+ *    - Model: ZSE44 - All Firmware (up to 2.50)
  *
  *  For Support, Information, and Updates:
  *  https://community.hubitat.com/t/zooz-sensors/81074
@@ -8,6 +8,17 @@
  *
 
 Changelog:
+
+## [1.2.3] BETA - 2026-12-22 (@jtp10181)
+  - Added missing 0-Disabled option for motion sensitivity on ZSE11, ZSE18 and ZSE70
+  - Added driverVersion state and automatic configure after driver updates or changes
+  - Added current firmware parameter support and improved firmware-specific settings
+  - Added setParameter command for manual configuration (usb powered only devices)
+  - Fixed issues with negative Lum values in certain firmware versions
+  - Fixed issues with decimal input ranges (@memorsolutions)
+  - Updated common library features:
+    - Added a setting to disable the daily usage check-in, enabled by default
+    - Updated parameter settings to use model and firmware-specific profiles
 
 ## [1.2.2] - 2024-06-28 (@jtp10181)
   - Added ZSE70 Outdoor Sensor to package
@@ -77,13 +88,13 @@ NOTICE: This file has been created by *Jeff Page* with some code used
 
 import groovy.transform.Field
 
-@Field static final String VERSION = "1.2.0"
+@Field static final String VERSION = "1.2.3-beta"
 @Field static final String DRIVER = "Zooz-Sensors"
 @Field static final String COMM_LINK = "https://community.hubitat.com/t/zooz-sensors/81074"
-@Field static final Map deviceModelNames = ["7000:E004":"ZSE44"]
+@Field static final Map deviceModelNames = ["027A:7000:E004": "ZSE44"]
 
 metadata {
-	definition (
+	definition(
 		name: "Zooz ZSE44 Temperature Humidity XS Sensor",
 		namespace: "jtp10181",
 		author: "Jeff Page (@jtp10181)",
@@ -94,10 +105,9 @@ metadata {
 		capability "RelativeHumidityMeasurement"
 		capability "TemperatureMeasurement"
 		capability "Battery"
-		capability "TamperAlert"
+		capability "Configuration"
 
-		command "fullConfigure"
-		command "forceRefresh"
+		command "refreshOnWake"
 
 		//DEBUGGING
 		//command "debugShowVars"
@@ -108,13 +118,14 @@ metadata {
 	}
 
 	preferences {
+		input(helpInfoInput)
 		configParams.each { param ->
 			if (!param.hidden) {
 				if (param.options) {
 					BigDecimal paramVal = getParamValue(param)
 					input "configParam${param.num}", "enum",
 						title: fmtTitle("${param.title}"),
-						description: fmtDesc("• Parameter #${param.num}, Selected: ${paramVal}" + (param?.description ? "<br>• ${param?.description}" : '')),
+						description: fmtDesc("• Parameter #${param.num}, Selected: ${paramVal}" + (param.description ? "<br>• ${param.description}" : '')),
 						defaultValue: param.defaultVal,
 						options: param.options,
 						required: false
@@ -122,7 +133,8 @@ metadata {
 				else if (param.range) {
 					input "configParam${param.num}", param.dataType ?: "number",
 						title: fmtTitle("${param.title}"),
-						description: fmtDesc("• Parameter #${param.num}, Range: ${(param.range).toString()}, DEFAULT: ${param.defaultVal}" + (param?.description ? "<br>• ${param?.description}" : '')),
+						description: fmtDesc("• Parameter #${param.num}, Range: ${(param.range).toString()}, DEFAULT: ${param.defaultVal}" +
+							(param.dataType == 'decimal' ? " (Decimals Allowed)" : '') + (param.description ? "<br>• ${param.description}" : '')),
 						defaultValue: param.defaultVal,
 						range: param.range,
 						required: false
@@ -132,12 +144,12 @@ metadata {
 
 		input "tempOffset", "decimal",
 			title: fmtTitle("Temperature Offset (Driver)"),
-			description: fmtDesc("Range: -25.0..25.0, DEFAULT: 0"),
+			description: fmtDesc("• Range: -25.0..25.0, DEFAULT: 0 (Decimals Allowed)"),
 			defaultValue: 0, range: "-25..25", required: false
 
 		input "humidityOffset", "decimal",
 			title: fmtTitle("Humidity Offset (Driver)"),
-			description: fmtDesc("Range: -25.0..25.0, DEFAULT: 0"),
+			description: fmtDesc("• Range: -25.0..25.0, DEFAULT: 0 (Decimals Allowed)"),
 			defaultValue: 0, range: "-25..25", required: false
 
 		input "wakeUpInt", "number", defaultValue: 12, range: "1..24",
@@ -149,135 +161,224 @@ metadata {
 void debugShowVars() {
 	log.warn "settings ${settings.hashCode()} ${settings}"
 	log.warn "paramsList ${paramsList.hashCode()} ${paramsList}"
-	log.warn "paramsMap ${paramsMap.hashCode()} ${paramsMap}"
+	log.warn "paramDefinitions ${paramDefinitions.hashCode()} ${paramDefinitions}"
+	log.warn "configParams ${configParams.hashCode()} ${configParams}"
 }
 
-//Association Settings
-@Field static final int maxAssocGroups = 1
-@Field static final int maxAssocNodes = 1
-
 /*** Static Lists and Settings ***/
-//Sensor Types
-@Field static Short SENSOR_TYPE_TEMPERATURE = 0x01
-@Field static Short SENSOR_TYPE_LUMINANCE = 0x03
-@Field static Short SENSOR_TYPE_HUMIDITY = 0x05
-//Notification Types
-@Field static Short NOTIFICATION_TYPE_SECURITY = 0x07
-@Field static Short NOTIFICATION_TYPE_HEAT = 0x04
-@Field static Short NOTIFICATION_TYPE_WEATHER = 0x10 //16
+//None
 
-//Main Parameters Listing
-@Field static Map<String, Map> paramsMap =
-[
-	batteryLow: [ num:2, 
+//region *** Device Firmware Profiles ***
+// A firmware version can match multiple profiles and the parameters will be combined
+@Field static Map deviceFirmwareProfiles = [
+	"ZSE44": [
+		profiles    : [
+			base: [name: 'zse44.1', minFirmware: 0.0],
+			// 2: 1.3 (added back param 1)
+			fw13: [name: 'zse44.2', minFirmware: 1.3],
+			// 3: 2.0 (updated params 1, 3, 4)
+			fw2 : [name: 'zse44.3', minFirmware: 2.0],
+			// 4: 2.4 (updated param 15)
+			fw24: [name: 'zse44.4', minFirmware: 2.4],
+		],
+		associations: [2: "High Temp", 3: "Low Temp", 4: "High Humidity", 5: "Low Humidity"]
+	]
+]
+//endregion
+
+//region *** Parameter Mappings ***
+// These can be additive (stacked) using the firmware versions above to avoid redundancy
+// Set a parameter to null to remove it from the profile (if it was in a previous profile)
+@Field static Map profileParams = [
+	'zse44.1': [2 : 'batteryLow', 3: 'tempTrigger', 4: 'humidityTrigger', 13: 'tempUnits', 14: 'tempOffsetHw',
+				15: 'humidOffsetHw', 16: 'tempInterval', 17: 'humidInterval'],
+	'zse44.2': [1: 'batteryThreshold'],
+	'zse44.3': [1: 'batteryThresholdV2', 3: 'tempTriggerV2', 4: 'humidityTriggerV2'],
+	'zse44.4': [15: 'humidOffsetHwV24'],
+]
+//endregion
+
+//region *** Parameter Definitions ***
+// This will determine the order they are displayed on the settings page
+// Parameter numbers and firmware availability are defined in the device profiles above
+@Field static Map<String, Map> paramDefinitions = [
+	batteryThreshold  : [
+		title: "Battery Reporting Threshold (%)",
+		description: "Set how much the battery level must change before the sensor reports an updated battery percentage.",
+		size : 1, defaultVal: 20,
+		range: "10..50"
+	],
+	batteryThresholdV2: [
+		name : "batteryThreshold",
+		title: "Battery Reporting Threshold (%)",
+		description: "Set how much the battery level must change before the sensor reports an updated battery percentage.",
+		size : 1, defaultVal: 5,
+		range: "1..10"
+	],
+	batteryLow: [
 		title: "Low Battery Report (%)",
+		description: "Set the battery level at which the sensor reports a low-battery warning to the hub.",
 		size: 1, defaultVal: 10,
 		range: "10..50"
 	],
-	tempTrigger: [ num:3,
-		title: "Temperature Change Report Trigger (1 = 0.1° / 10 = 1°)",
+	tempTrigger: [
+		title: "Temperature Change Report Trigger (degrees)",
+		description: "Scale: [1 = 0.1°, 10 = 1°]; Set the temperature change required before the sensor reports a new reading. Each step is 0.1°; 10 equals 1° in the selected temperature scale.",
 		size: 1, defaultVal: 20,
 		range: "10..100"
 	],
-	humidityTrigger: [ num:4,
+	tempTriggerV2: [
+		name: "tempTrigger",
+		title: "Temperature Change Report Trigger (degrees)",
+		description: "Scale: [1 = 0.1°, 10 = 1°]; Set the temperature change required before the sensor reports a new reading. Each step is 0.1°; 10 equals 1° in the selected temperature scale. Set to 0 to disable threshold-based reporting.",
+		size: 1, defaultVal: 10,
+		range: "0..100"
+	],
+	humidityTrigger: [
 		title: "Humidity Change Report Trigger (%)",
-		size: 1, defaultVal: 5,
+		description: "Set the humidity change required before the sensor reports a new reading. Each step represents a 1% change.",
+		size: 1, defaultVal: 10,
 		range: "1..50"
 	],
-	//TEMP ALERTS
-	//HUMIDITY ALERTS
-	tempOffsetHw: [ num:14,
+	humidityTriggerV2: [
+		name: "humidityTrigger",
+		title: "Humidity Change Report Trigger (%)",
+		description: "Set the humidity change required before the sensor reports a new reading. Each step represents a 1% change. Set to 0 to disable threshold-based reporting.",
+		size: 1, defaultVal: 5,
+		range: "0..50"
+	],
+	tempOffsetHw: [
 		title: "Temperature Offset (Hardware)",
+		description: "Apply a temperature reporting offset if readings remain inaccurate after 48 hours of use. The offset uses the selected temperature scale.",
 		size: 1, defaultVal: 0,
 		range: "-10..10",
-		dataType: "decimal"
+		dataType: "decimal",
+		conversion: [base: 10]
 	],
-	humidOffsetHw: [ num:15,
+	humidOffsetHw: [
 		title: "Humidity Offset (Hardware)",
+		description: "Apply a humidity reporting offset if readings remain inaccurate after 48 hours of use.",
 		size: 1, defaultVal: 0,
 		range: "-10..10",
-		dataType: "decimal"
+		dataType: "decimal",
+		conversion: [base: 10]
 	],
-	tempInterval: [ num:16,
+	humidOffsetHwV24: [
+		title: "Humidity Offset (Hardware)",
+		description: "Apply a humidity reporting offset if readings remain inaccurate after 48 hours of use.",
+		size: 2, defaultVal: 0,
+		range: "-20..20",
+		dataType: "decimal",
+		conversion: [base: 10]
+	],
+	tempInterval: [
 		title: "Temperature Reporting Interval (mins)",
-		description: "Set to 0 to Disable",
+		description: "Set how often the sensor reports temperature regardless of the reporting threshold. Set to 0 to disable interval-based reporting.",
 		size: 2, defaultVal: 240,
 		range: "0..480"
 	],
-	humidInterval: [ num:17,
+	humidInterval: [
 		title: "Humidity Reporting Interval (mins)",
-		description: "Set to 0 to Disable",
+		description: "Set how often the sensor reports humidity regardless of the reporting threshold. Set to 0 to disable interval-based reporting.",
 		size: 2, defaultVal: 240,
 		range: "0..480"
 	],
-	tempUnits: [ num:13,
+	tempUnits: [
 		title: "Temperature Units",
+		description: "Choose Celsius or Fahrenheit for temperature reporting. The hub's location temperature scale may override this setting.",
 		size: 1, defaultVal: 1,
-		options: [0:"Celsius (°C)", 1:"Fahrenheit (°F)"]
+		options: [0: "Celsius (°C)", 1: "Fahrenheit (°F)"]
 	],
 ]
-
-/* ZSE44
-CommandClassReport
-*/
+//endregion
 
 //Set Command Class Versions
 @Field static final Map commandClassVersions = [
-	0x31: 11,	// Sensor Multilevel (sensormultilevelv11)
-	0x70: 1,	// Configuration (configurationv1) (4)
-	0x71: 8,	// Notification (notificationv8) (8)
-	0x80: 1,	// Battery (batteryv1)
-	0x84: 2,	// Wakeup (wakeupv2)
-	0x85: 2,	// Association (associationv2) (3)
-	0x86: 2,	// Version (versionv2) (3)
+	0x31: 11,   // Sensor Multilevel (sensormultilevelv11)
+	0x70: 1,    // Configuration (configurationv1)
+	0x71: 8,    // Notification (notificationv8)
+	0x80: 1,    // Battery (batteryv1)
+	0x84: 2,    // Wakeup (wakeupv2)
+	0x85: 2,    // Association (associationv2)
+	0x86: 2,    // Version (versionv2)
 ]
 
 
 /*******************************************************************
  ***** Core Functions
-********************************************************************/
+ *******************************************************************/
 void installed() {
 	logWarn "installed..."
-	state.resyncAll = true
-	runIn(2, runWakeupCmds)
-	sendCommands(getRefreshCmds(),400)
+	state.remove("resyncAll")
+
+	initStates()
+	runIn(2, 'runWakeupCmds')
+	sendCommands(getRefreshCmds(), 300)
 }
 
-void fullConfigure() {
-	logWarn "fullConfigure..."
+void deviceTypeUpdated() {
+	initStates()
+	logWarn "Driver Switch detected - running configure"
+	logForceWakeupMessage "Driver Switch"
+	configure()
+}
 
-	if (!pendingChanges || state.resyncAll == null) {
-		logForceWakeupMessage "Full Re-Configure"
+void initStates() {
+}
+
+void configure() {
+	logWarn "configure..."
+
+	//Battery device - cannot call clearVariables() yet!
+	if (state.deviceSync || state.resyncAll == null || !state.deviceModel) {
+		logWarn "First Configure detected - full settings sync"
 		state.resyncAll = true
-	} else {
-		logForceWakeupMessage "Pending Configuration Changes"
 	}
+	else if (state.driverVersion != VERSION) {
+		logWarn "Driver Upgrade detected - syncing current configuration"
+		logForceWakeupMessage "Driver Upgrade"
+	}
+	else if (!pendingChanges) {
+		logWarn "Manual Configure - full settings sync"
+		logForceWakeupMessage "Manual Configure"
+		state.resyncAll = true
+	}
+	else {
+		logWarn "Pending Changes - sync pending changes only"
+		logForceWakeupMessage "Pending Config Changes"
+	}
+
+	//Force Debug for 30 minutes
+	if (logLevelInfo.level < 3) setLogLevel(LOG_LEVELS[3], LOG_TIMES[30])
+	//Update stored driver version for comparison
+	state.driverVersion = VERSION
 
 	updateSyncingStatus(1)
 }
 
 void updated() {
 	logDebug "updated..."
-	checkLogLevel()
+	checkLogLevel()   //Checks and sets scheduled turn off
+	isCheckInDisabled()   //Unschedules if daily checkIn is disabled
 
 	if (!firmwareVersion || !state.deviceModel) {
 		state.resyncAll = true
 		state.pendingRefresh = true
-		logForceWakeupMessage "Full Re-Configure and Refresh"
+		logForceWakeupMessage "Full Configure and Refresh"
 	}
 
 	if (pendingChanges) {
 		logForceWakeupMessage "Pending Configuration Changes"
 	}
 	else if (!state.resyncAll && !state.pendingRefresh) {
-		state.remove("INFO")
+		state.remove("*INFO")
 	}
 
 	updateSyncingStatus(1)
 }
 
-void forceRefresh() {
-	logDebug "forceRefresh..."
+void refreshOnWake() {
+	logDebug "refreshOnWake..."
 	state.pendingRefresh = true
 	logForceWakeupMessage "Sensor Info Refresh"
 }
@@ -285,19 +386,22 @@ void forceRefresh() {
 
 /*******************************************************************
  ***** Driver Commands
-********************************************************************/
+ *******************************************************************/
 /*** Capabilities ***/
 
 /*** Custom Commands ***/
 
 /*******************************************************************
  ***** Z-Wave Reports
-********************************************************************/
+ *******************************************************************/
 void parse(String description) {
 	zwaveParse(description)
+
+	//Update or New Install
+	if (state.driverVersion != VERSION) { configure() }
 }
-void zwaveEvent(hubitat.zwave.commands.supervisionv1.SupervisionGet cmd, ep=0) {
-	zwaveSupervision(cmd,ep)
+void zwaveEvent(hubitat.zwave.commands.supervisionv1.SupervisionGet cmd, ep = 0) {
+	zwaveSupervision(cmd, ep)
 }
 
 void zwaveEvent(hubitat.zwave.commands.configurationv1.ConfigurationReport cmd) {
@@ -305,18 +409,33 @@ void zwaveEvent(hubitat.zwave.commands.configurationv1.ConfigurationReport cmd) 
 	updateSyncingStatus()
 
 	Map param = getParam(cmd.parameterNumber)
-	Integer val = cmd.scaledConfigurationValue
+	Long val = cmd.scaledConfigurationValue
 
 	if (param) {
 		//Convert scaled signed integer to unsigned
-		Long sizeFactor = Math.pow(256,param.size).round()
+		Long sizeFactor = Math.pow(256, param.size).round()
 		if (val < 0) { val += sizeFactor }
 
 		logDebug "${param.name} - ${param.title} (#${param.num}) = ${val.toString()}"
 		setParamStoredValue(param.num, val)
-	}
-	else {
+	} else {
 		logDebug "Parameter #${cmd.parameterNumber} = ${val.toString()}"
+	}
+
+	if (param && (state.deviceSync || state.setParam)) {
+		state.remove("setParam")
+		String settingName = "configParam${cmd.parameterNumber}"
+		if (param.options) {
+			device.updateSetting(settingName, [value: val.toString(), type: "enum"])
+		}
+		else if (param.range) {
+			BigDecimal settingVal = convertParamValue(param, val, false)
+			if (param.dataType == 'decimal') {
+				device.updateSetting(settingName, [value: settingVal, type: "decimal"])
+			} else {
+				device.updateSetting(settingName, [value: (settingVal as Long), type: "number"])
+			}
+		}
 	}
 }
 
@@ -328,14 +447,26 @@ void zwaveEvent(hubitat.zwave.commands.associationv2.AssociationReport cmd) {
 
 	if (grp == 1) {
 		logDebug "Lifeline Association: ${cmd.nodeId}"
-		state.group1Assoc = (cmd.nodeId == [zwaveHubNodeId]) ? true : false
+		state.lifeline = (cmd.nodeId == [zwaveHubNodeId]) ? true : false
+	}
+	else if (grp > 1 && grp <= maxAssocGroups) {
+		String dnis = convertIntListToHexList(cmd.nodeId)?.join(", ")
+		logDebug "Confirmed Group $grp Association: " + (cmd.nodeId.size() > 0 ? "${dnis} // ${cmd.nodeId}" : "None")
+
+		if (cmd.nodeId.size() > 0) {
+			if (!state.assocNodes) state.assocNodes = [:]
+			state.assocNodes["$grp"] = cmd.nodeId
+		} else {
+			state.assocNodes?.remove("$grp" as String)
+		}
+		device.updateSetting("assocDNI$grp", [value: "${dnis}", type: "string"])
 	}
 	else {
 		logDebug "Unhandled Group: $cmd"
 	}
 }
 
-void zwaveEvent(hubitat.zwave.commands.batteryv1.BatteryReport cmd, ep=0) {
+void zwaveEvent(hubitat.zwave.commands.batteryv1.BatteryReport cmd, ep = 0) {
 	logTrace "${cmd} (ep ${ep})"
 
 	Integer batLvl = cmd.batteryLevel
@@ -346,71 +477,53 @@ void zwaveEvent(hubitat.zwave.commands.batteryv1.BatteryReport cmd, ep=0) {
 
 	batLvl = validateRange(batLvl, 100, 1, 100)
 	String descText = "battery level is ${batLvl}%"
-	sendEventLog(name:"battery", value:batLvl, unit:"%", desc:descText, isStateChange:true)
+	sendEventLog(name: "battery", value: batLvl, unit: "%", desc: descText, isStateChange: true)
 }
 
 void zwaveEvent(hubitat.zwave.commands.wakeupv2.WakeUpIntervalReport cmd) {
 	logTrace "${cmd}"
-	BigDecimal wakeHrs = safeToDec(cmd.seconds/3600,0,2)
+	BigDecimal wakeHrs = safeToDec(cmd.seconds / 3600, 0, 2)
 	logDebug "WakeUp Interval is $cmd.seconds seconds ($wakeHrs hours)"
 	device.updateDataValue("zwWakeupInterval", "${cmd.seconds}")
 }
 
-void zwaveEvent(hubitat.zwave.commands.wakeupv2.WakeUpNotification cmd, ep=0) {
+void zwaveEvent(hubitat.zwave.commands.wakeupv2.WakeUpNotification cmd, ep = 0) {
 	logTrace "${cmd} (ep ${ep})"
 	logDebug "WakeUp Notification Received"
 	runWakeupCmds()
 }
 
-void runWakeupCmds() {
-	List<String> cmds = ["delay 0"]
-	cmds << batteryGetCmd()
+void zwaveEvent(hubitat.zwave.commands.sensormultilevelv11.SensorMultilevelReport cmd, ep = 0) {
+	logTrace "${cmd} (ep ${ep})"
 
-	//Refresh all if requested
-	if (state.pendingRefresh) { cmds += getRefreshCmds() }
-	//Any configuration needed
-	cmds += getConfigureCmds()
-
-	//This needs a longer delay
-	cmds << "delay 1400" << wakeUpNoMoreInfoCmd()
-
-	//Clear pending status
-	state.resyncAll = false
-	state.pendingRefresh = false
-	state.remove("INFO")
-	
-	sendCommands(cmds,300)
-}
-
-void zwaveEvent(hubitat.zwave.commands.sensormultilevelv11.SensorMultilevelReport cmd, ep=0) {
-	logTrace "${cmd} (ep ${ep})"	
+	BigDecimal sensorValue = safeToDec(cmd.scaledSensorValue, 0)
 	switch (cmd.sensorType) {
-		case SENSOR_TYPE_TEMPERATURE: //0x01
-			String temp = convertTemperatureIfNeeded(cmd.scaledSensorValue, (cmd.scale ? "F" : "C"), cmd.precision)
-			BigDecimal offset = safeToDec(settings?.tempOffset,0)
-			BigDecimal tempOS = safeToDec(temp,0) + offset
+		case cmd.SENSOR_TYPE_TEMPERATURE_VERSION_1:  //0x01
+			String temp = convertTemperatureIfNeeded(sensorValue, (cmd.scale ? "F" : "C"), cmd.precision)
+			BigDecimal offset = safeToDec(settings?.tempOffset, 0)
+			BigDecimal tempOS = safeToDec(temp, 0) + offset
 			logDebug "Temperature Offset by ${offset} from ${temp} to ${tempOS}"
-			sendEventLog(name:"temperature", value:(safeToDec(tempOS,0,Math.min(cmd.precision,1))), unit:"°${temperatureScale}")
+			sendEventLog(name: "temperature", value: (safeToDec(tempOS, 0, Math.min(cmd.precision, 1))), unit: "°${temperatureScale}")
 			break
-		case SENSOR_TYPE_HUMIDITY:  //0x05
-			BigDecimal offset = safeToDec(settings?.humidityOffset,0)
-			BigDecimal humidOS = safeToDec(cmd.scaledSensorValue,0) + offset
-			logDebug "Humidity Offset by ${offset} from ${cmd.scaledSensorValue} to ${humidOS}"
-			sendEventLog(name:"humidity", value:(safeToDec(humidOS,0,Math.min(cmd.precision,1))), unit:"%")
+		case cmd.SENSOR_TYPE_RELATIVE_HUMIDITY_VERSION_2:  //0x05
+			BigDecimal offset = safeToDec(settings?.humidityOffset, 0)
+			BigDecimal humidOS = sensorValue + offset
+			logDebug "Humidity Offset by ${offset} from ${sensorValue} to ${humidOS}"
+			sendEventLog(name: "humidity", value: (safeToDec(humidOS, 0, Math.min(cmd.precision, 1))), unit: "%")
 			break
 		default:
 			logDebug "Unhandled sensorType: ${cmd}"
 	}
 }
 
-void zwaveEvent(hubitat.zwave.commands.notificationv8.NotificationReport cmd, ep=0) {
+void zwaveEvent(hubitat.zwave.commands.notificationv8.NotificationReport cmd, ep = 0) {
 	logTrace "${cmd} (ep ${ep})"
 	switch (cmd.notificationType) {
-		case NOTIFICATION_TYPE_HEAT: //Temp Alarm 0x04
+		case cmd.NOTIFICATION_TYPE_HEAT: //Temp Alarm 0x04
 			logDebug "NOTIFICATION_TYPE_HEAT ${cmd.event}, ${cmd.eventParameter[0]}"
 			//sendSecurityEvent(cmd.event, cmd.eventParameter[0])
 			break
-		case NOTIFICATION_TYPE_WEATHER: //Humidity Alarm 0x10 (16)
+		case cmd.NOTIFICATION_TYPE_WEATHER_ALARM: //Humidity Alarm 0x10 (16)
 			logDebug "NOTIFICATION_TYPE_WEATHER ${cmd.event}, ${cmd.eventParameter[0]}"
 			//sendSecurityEvent(cmd.event, cmd.eventParameter[0])
 			break
@@ -422,11 +535,11 @@ void zwaveEvent(hubitat.zwave.commands.notificationv8.NotificationReport cmd, ep
 
 /*******************************************************************
  ***** Event Senders
-********************************************************************/
+ *******************************************************************/
 //evt = [name, value, type, unit, desc, isStateChange]
-void sendEventLog(Map evt, Integer ep=0) {
+void sendEventLog(Map evt, Integer ep = 0) {
 	//Set description if not passed in
-	evt.descriptionText = evt.desc ?: "${evt.name} set to ${evt.value}${evt.unit ?: ''}"
+	evt.descriptionText = evt.desc ?: "${evt.name} set to ${evt.value} ${evt.unit ?: ''}".trim()
 
 	//Main Device Events
 	if (device.currentValue(evt.name).toString() != evt.value.toString() || evt.isStateChange) {
@@ -441,15 +554,14 @@ void sendEventLog(Map evt, Integer ep=0) {
 
 /*******************************************************************
  ***** Execute / Build Commands
-********************************************************************/
+ *******************************************************************/
 List<String> getConfigureCmds() {
 	logDebug "getConfigureCmds..."
-
 	List<String> cmds = []
 
-	Integer wakeSeconds = wakeUpInt ? wakeUpInt*3600 : 43200
+	Integer wakeSeconds = wakeUpInt ? wakeUpInt * 3600 : 43200
 	if (state.resyncAll || wakeSeconds != (device.getDataValue("zwWakeupInterval") as Integer)) {
-		logDebug "Settting WakeUp Interval to $wakeSeconds seconds"
+		logDebug "Setting WakeUp Interval to $wakeSeconds seconds"
 		cmds << wakeUpIntervalSetCmd(wakeSeconds)
 		cmds << wakeUpIntervalGetCmd()
 	}
@@ -464,7 +576,7 @@ List<String> getConfigureCmds() {
 		Integer paramVal = getParamValueAdj(param)
 		Integer storedVal = getParamStoredValue(param.num)
 
-		if ((paramVal != null) && (state.resyncAll || (storedVal != paramVal))) {
+		if (paramVal != null && (state.resyncAll || storedVal != paramVal)) {
 			logDebug "Changing ${param.name} - ${param.title} (#${param.num}) from ${storedVal} to ${paramVal}"
 			cmds += configSetGetCmd(param, paramVal)
 		}
@@ -472,6 +584,8 @@ List<String> getConfigureCmds() {
 
 	if (state.resyncAll) {
 		clearVariables()
+		checkLogLevel()   //Checks and sets scheduled turn off
+		state.driverVersion = VERSION
 	}
 	state.resyncAll = false
 
@@ -487,88 +601,144 @@ List<String> getRefreshCmds() {
 	cmds << versionGetCmd()
 
 	//Sensors
-	cmds << sensorMultilevelGetCmd(SENSOR_TYPE_TEMPERATURE)
-	cmds << sensorMultilevelGetCmd(SENSOR_TYPE_HUMIDITY)
+	cmds << sensorMultilevelGetCmd(SensorMultilevelGet.SENSOR_TYPE_TEMPERATURE_VERSION_1)
+	cmds << sensorMultilevelGetCmd(SensorMultilevelGet.SENSOR_TYPE_RELATIVE_HUMIDITY_VERSION_2)
 
 	return cmds ?: []
 }
 
-List getConfigureAssocsCmds(Boolean logging=false) {
+List getConfigureAssocsCmds(Boolean logging = false) {
 	List<String> cmds = []
 
-	if (!state.group1Assoc || state.resyncAll) {
+	if (!state.lifeline || state.resyncAll) {
 		if (logging) logDebug "Setting lifeline association..."
 		cmds << associationSetCmd(1, [zwaveHubNodeId])
 		cmds << associationGetCmd(1)
 	}
 
+	for (int i = 2; i <= maxAssocGroups; i++) {
+		List<String> cmdsEach = []
+		List settingNodeIds = getAssocDNIsSettingNodeIds(i)
+		List currentNodeIds = state.assocNodes?.get("$i" as String) ?: []
+
+		//Need to remove first then add in case we are at limit
+		List oldNodeIds = currentNodeIds - settingNodeIds
+		if (oldNodeIds) {
+			if (logging) logDebug "Removing Group $i Association: ${convertIntListToHexList(oldNodeIds)} // $oldNodeIds"
+			cmdsEach << associationRemoveCmd(i, oldNodeIds)
+		}
+
+		List newNodeIds = settingNodeIds - currentNodeIds
+		if (newNodeIds) {
+			if (logging) logDebug "Adding Group $i Association: ${convertIntListToHexList(newNodeIds)} // $newNodeIds"
+			cmdsEach << associationSetCmd(i, newNodeIds)
+		}
+
+		if (cmdsEach || state.resyncAll) {
+			cmdsEach << associationGetCmd(i)
+			cmds += cmdsEach
+		}
+	}
+
 	return cmds
+}
+
+void runWakeupCmds() {
+	List<String> cmds = ["delay 0"]
+	cmds << batteryGetCmd()
+
+	//Refresh all if requested
+	if (state.pendingRefresh) { cmds += getRefreshCmds() }
+	//Any configuration needed
+	cmds += getConfigureCmds()
+
+	//This needs a longer delay
+	cmds << "delay 2000" << wakeUpNoMoreInfoCmd()
+
+	//Clear pending status
+	state.resyncAll = false
+	state.pendingRefresh = false
+	state.remove("*INFO")
+
+	sendCommands(cmds, 300)
 }
 
 private logForceWakeupMessage(msg) {
 	String helpText = "Quickly press the internal button 4 times to wake the device."
 	logWarn "${msg} will execute the next time the device wakes up.  ${helpText}"
-	state.INFO = "*** ${msg} *** Waiting for device to wake up.  ${helpText}"
+	state["*INFO"] = "*** ${msg} *** Waiting for device to wake up.  ${helpText}"
 }
 
 
 /*******************************************************************
  ***** Required for Library
-********************************************************************/
+ *******************************************************************/
 //These have to be added in after the fact or groovy complains
 void fixParamsMap() {
-	paramsMap['settings'] = [fixed: true]
+	paramDefinitions.settings = [fixed: true]
 }
 
 Integer getParamValueAdj(Map param) {
 	BigDecimal paramVal = getParamValue(param)
-
-	switch(param.name) {
-		case "tempOffsetHw":
-		case "humidOffsetHw":
-			//Convert -10.0..10.0 range to 0..200
-			paramVal = (paramVal * 10) + 100
-			paramVal = validateRange(paramVal, 100, 0, 200)
-			break
-	}
-
+	paramVal = convertParamValue(param, paramVal, true)
 	return (paramVal as Integer)
 }
 
+// Optional conversion maps the declared range to encoded values using:
+// Example: range "-10..10", conversion [base: 10] maps -10..10 to 0..200.
+// Example: range "1..10", conversion [base: 10, outputMin: 10] maps 1..10 to 10..100.
+BigDecimal convertParamValue(Map param, Number value, boolean encode) {
+	BigDecimal convertedVal = value as BigDecimal
+	if (!param.conversion) return convertedVal
 
+	def (min, max) = param.range.toString().split(/\.\./)*.toInteger()
+	Integer scale = param.conversion.base as Integer
+	Integer offset = param.conversion.outputMin as Integer ?: 0
+	Integer encodedMax = offset + (max - min) * scale
+
+	if (encode) {
+		//Converted to whole number to send to device
+		convertedVal = (offset + ((convertedVal - min) * scale)).setScale(0, BigDecimal.ROUND_HALF_UP)
+		convertedVal = validateRange(convertedVal, null, offset, encodedMax)
+	} else {
+		//Converted to display value from encoded device value
+		convertedVal = min + ((convertedVal - offset) / (scale as BigDecimal))
+	}
+	return convertedVal
+}
+
+// ~~~~~ start include jtp10181.zwaveDriverLibrary ~~~~~
 //#include jtp10181.zwaveDriverLibrary
 /*******************************************************************
  *******************************************************************
  ***** Z-Wave Driver Library by Jeff Page (@jtp10181)
  *******************************************************************
-********************************************************************
+ *******************************************************************
 
-Changelog:
-2023-05-10 - First version used in drivers
-2023-05-12 - Adjustments to community links
-2023-05-14 - Updates for power metering
-2023-05-18 - Adding requirement for getParamValueAdj in driver
-2023-05-24 - Fix for possible RuntimeException error due to bad cron string
-2023-10-25 - Less saving to the configVals data, and some new functions
-2023-10-26 - Added some battery shortcut functions
-2023-11-08 - Added ability to adjust settings on firmware range
-2024-01-28 - Adjusted logging settings for new / upgrade installs, added mfgSpecificReport
-2024-06-15 - Added isLongRange function, convert range to string to prevent expansion
+ Changelog:
+ 2023-05-10 - First version used in drivers
+ 2023-05-12 - Adjustments to community links
+ 2023-05-14 - Updates for power metering
+ 2023-10-26 - Added some battery shortcut functions
+ 2024-01-28 - Added mfgSpecificReport
+ 2024-07-16 - Added support for multi-target version reports
+ 2026-11-26 - Split parameter, device/settings, scheduling, and logging helpers into jtpUtilsLibrary
 
-********************************************************************/
+ *******************************************************************/
+//import groovy.transform.Field
 
-library (
-  author: "Jeff Page (@jtp10181)",
-  category: "zwave",
-  description: "Z-Wave Driver Library",
-  name: "zwaveDriverLibrary",
-  namespace: "jtp10181",
-  documentationLink: ""
+library(
+	author: "Jeff Page (@jtp10181)",
+	category: "zwave",
+	description: "Z-Wave Driver Library",
+	name: "zwaveDriverLibrary",
+	namespace: "jtp10181",
+	documentationLink: ""
 )
 
 /*******************************************************************
  ***** Z-Wave Reports (COMMON)
-********************************************************************/
+ *******************************************************************/
 //Include these in Driver
 //void parse(String description) {zwaveParse(description)}
 //void zwaveEvent(hubitat.zwave.commands.multichannelv3.MultiChannelCmdEncap cmd) {zwaveMultiChannel(cmd)}
@@ -601,7 +771,7 @@ void zwaveMultiChannel(hubitat.zwave.commands.multichannelv3.MultiChannelCmdEnca
 }
 
 //Decodes Supervision Encapsulated Commands (and replies to device)
-void zwaveSupervision(hubitat.zwave.commands.supervisionv1.SupervisionGet cmd, ep=0) {
+void zwaveSupervision(hubitat.zwave.commands.supervisionv1.SupervisionGet cmd, ep = 0) {
 	hubitat.zwave.Command encapsulatedCmd = cmd.encapsulatedCommand(commandClassVersions)
 	logTrace "${cmd} --ENCAP-- ${encapsulatedCmd}"
 
@@ -617,40 +787,53 @@ void zwaveSupervision(hubitat.zwave.commands.supervisionv1.SupervisionGet cmd, e
 void zwaveEvent(hubitat.zwave.commands.versionv2.VersionReport cmd) {
 	logTrace "${cmd}"
 
-	String fullVersion = String.format("%d.%02d",cmd.firmware0Version,cmd.firmware0SubVersion)
-	String zwaveVersion = String.format("%d.%02d",cmd.zWaveProtocolVersion,cmd.zWaveProtocolSubVersion)
+	String fullVersion = String.format("%d.%02d", cmd.firmware0Version, cmd.firmware0SubVersion)
+	String zwaveVersion = String.format("%d.%02d", cmd.zWaveProtocolVersion, cmd.zWaveProtocolSubVersion)
 	device.updateDataValue("firmwareVersion", fullVersion)
 	device.updateDataValue("protocolVersion", zwaveVersion)
 	device.updateDataValue("hardwareVersion", "${cmd.hardwareVersion}")
 
-	logDebug "Received Version Report - Firmware: ${fullVersion}"
+	if (cmd.targetVersions) {
+		Map tVersions = [:]
+		cmd.targetVersions.each {
+			tVersions[it.target] = String.format("%d.%02d", it.version, it.subVersion)
+			device.updateDataValue("firmware${it.target}Version", tVersions[it.target])
+		}
+		logDebug "Received Version Report - Main Firmware: ${fullVersion} | Targets: ${tVersions}"
+	} else {
+		logDebug "Received Version Report - Firmware: ${fullVersion}"
+	}
+
 	setDevModel(new BigDecimal(fullVersion))
 }
 
 void zwaveEvent(hubitat.zwave.commands.manufacturerspecificv2.ManufacturerSpecificReport cmd) {
 	logTrace "${cmd}"
 
-	device.updateDataValue("manufacturer",cmd.manufacturerId.toString())
-	device.updateDataValue("deviceType",cmd.productTypeId.toString())
-	device.updateDataValue("deviceId",cmd.productId.toString())
+	device.updateDataValue("manufacturer", cmd.manufacturerId.toString())
+	device.updateDataValue("deviceType", cmd.productTypeId.toString())
+	device.updateDataValue("deviceId", cmd.productId.toString())
 
-	logDebug "fingerprint  mfr:\"${hubitat.helper.HexUtils.integerToHexString(cmd.manufacturerId, 2)}\", "+
-		"prod:\"${hubitat.helper.HexUtils.integerToHexString(cmd.productTypeId, 2)}\", "+
-		"deviceId:\"${hubitat.helper.HexUtils.integerToHexString(cmd.productId, 2)}\", "+
-		"inClusters:\"${device.getDataValue("inClusters")}\""+
+	logDebug "fingerprint  mfr:\"${hubitat.helper.HexUtils.integerToHexString(cmd.manufacturerId, 2)}\", " +
+		"prod:\"${hubitat.helper.HexUtils.integerToHexString(cmd.productTypeId, 2)}\", " +
+		"deviceId:\"${hubitat.helper.HexUtils.integerToHexString(cmd.productId, 2)}\", " +
+		"inClusters:\"${device.getDataValue("inClusters")}\"" +
 		(device.getDataValue("secureInClusters") ? ", secureInClusters:\"${device.getDataValue("secureInClusters")}\"" : "")
 }
 
-void zwaveEvent(hubitat.zwave.Command cmd, ep=0) {
-	logDebug "Unhandled zwaveEvent: $cmd (ep ${ep})"
+void zwaveEvent(hubitat.zwave.Command cmd, ep = 0) {
+	logDebug "Unhandled zwaveEvent: $cmd (ep ${ep}) [${getObjectClassName(cmd)}]"
 }
 
 
 /*******************************************************************
  ***** Z-Wave Command Shortcuts
-********************************************************************/
+ ********************************************************************/
+import hubitat.zwave.commands.sensormultilevelv11.SensorMultilevelGet
+import hubitat.zwave.commands.notificationv8.NotificationGet
+
 //These send commands to the device either a list or a single command
-void sendCommands(List<String> cmds, Long delay=200) {
+void sendCommands(List<String> cmds, Long delay = 200) {
 	sendHubCommand(new hubitat.device.HubMultiAction(delayBetween(cmds, delay), hubitat.device.Protocol.ZWAVE))
 }
 
@@ -684,36 +867,36 @@ String mfgSpecificGetCmd() {
 	return secureCmd(zwave.manufacturerSpecificV2.manufacturerSpecificGet())
 }
 
-String switchBinarySetCmd(Integer value, Integer ep=0) {
+String switchBinarySetCmd(Integer value, Integer ep = 0) {
 	return secureCmd(zwave.switchBinaryV1.switchBinarySet(switchValue: value), ep)
 }
 
-String switchBinaryGetCmd(Integer ep=0) {
+String switchBinaryGetCmd(Integer ep = 0) {
 	return secureCmd(zwave.switchBinaryV1.switchBinaryGet(), ep)
 }
 
-String switchMultilevelSetCmd(Integer value, Integer duration, Integer ep=0) {
+String switchMultilevelSetCmd(Integer value, Integer duration, Integer ep = 0) {
 	return secureCmd(zwave.switchMultilevelV4.switchMultilevelSet(dimmingDuration: duration, value: value), ep)
 }
 
-String switchMultilevelGetCmd(Integer ep=0) {
+String switchMultilevelGetCmd(Integer ep = 0) {
 	return secureCmd(zwave.switchMultilevelV4.switchMultilevelGet(), ep)
 }
 
-String switchMultilevelStartLvChCmd(Boolean upDown, Integer duration, Integer ep=0) {
+String switchMultilevelStartLvChCmd(Boolean upDown, Integer duration, Integer ep = 0) {
 	//upDown: false=up, true=down
-	return secureCmd(zwave.switchMultilevelV4.switchMultilevelStartLevelChange(upDown: upDown, ignoreStartLevel:1, dimmingDuration: duration), ep)
+	return secureCmd(zwave.switchMultilevelV4.switchMultilevelStartLevelChange(upDown: upDown, ignoreStartLevel: 1, dimmingDuration: duration), ep)
 }
 
-String switchMultilevelStopLvChCmd(Integer ep=0) {
+String switchMultilevelStopLvChCmd(Integer ep = 0) {
 	return secureCmd(zwave.switchMultilevelV4.switchMultilevelStopLevelChange(), ep)
 }
 
-String meterGetCmd(meter, Integer ep=0) {
+String meterGetCmd(meter, Integer ep = 0) {
 	return secureCmd(zwave.meterV3.meterGet(scale: meter.scale), ep)
 }
 
-String meterResetCmd(Integer ep=0) {
+String meterResetCmd(Integer ep = 0) {
 	return secureCmd(zwave.meterV3.meterReset(), ep)
 }
 
@@ -722,7 +905,7 @@ String wakeUpIntervalGetCmd() {
 }
 
 String wakeUpIntervalSetCmd(val) {
-	return secureCmd(zwave.wakeUpV2.wakeUpIntervalSet(seconds:val, nodeid:zwaveHubNodeId))
+	return secureCmd(zwave.wakeUpV2.wakeUpIntervalSet(seconds: val, nodeid: zwaveHubNodeId))
 }
 
 String wakeUpNoMoreInfoCmd() {
@@ -734,18 +917,18 @@ String batteryGetCmd() {
 }
 
 String sensorMultilevelGetCmd(sensorType) {
-	Integer scale = (temperatureScale == "F" ? 1 : 0)
-	return secureCmd(zwave.sensorMultilevelV11.sensorMultilevelGet(scale: scale, sensorType: sensorType))
+	//Request as default scale and can convert when it comes back
+	return secureCmd(zwave.sensorMultilevelV11.sensorMultilevelGet(scale: 0, sensorType: sensorType))
 }
 
-String notificationGetCmd(notificationType, eventType, Integer ep=0) {
-	return secureCmd(zwave.notificationV3.notificationGet(notificationType: notificationType, v1AlarmType:0, event: eventType), ep)
+String notificationGetCmd(notificationType, eventType = 0, Integer ep = 0) {
+	return secureCmd(zwave.notificationV8.notificationGet(notificationType: notificationType, v1AlarmType: 0, event: eventType), ep)
 }
 
 String configSetCmd(Map param, Integer value) {
 	//Convert from unsigned to signed for scaledConfigurationValue
-	Long sizeFactor = Math.pow(256,param.size).round()
-	if (value >= sizeFactor/2) { value -= sizeFactor }
+	Long sizeFactor = Math.pow(256, param.size).round()
+	if (value >= sizeFactor / 2) { value -= sizeFactor }
 
 	return secureCmd(zwave.configurationV1.configurationSet(parameterNumber: param.num, size: param.size, scaledConfigurationValue: value))
 }
@@ -764,133 +947,195 @@ List configSetGetCmd(Map param, Integer value) {
 
 /*******************************************************************
  ***** Z-Wave Encapsulation
-********************************************************************/
+ ********************************************************************/
 //Secure and MultiChannel Encapsulate
 String secureCmd(String cmd) {
 	return zwaveSecureEncap(cmd)
 }
-String secureCmd(hubitat.zwave.Command cmd, ep=0) {
-	return zwaveSecureEncap(multiChannelEncap(cmd, ep))
+String secureCmd(hubitat.zwave.Command cmd, ep = 0) {
+	return zwaveSecureEncap(multiChannelCmd(cmd, ep))
 }
 
 //MultiChannel Encapsulate if needed
-//This is called from secureCmd or supervisionEncap, do not call directly
-String multiChannelEncap(hubitat.zwave.Command cmd, ep) {
-	//logTrace "multiChannelEncap: ${cmd} (ep ${ep})"
+//This is called from secureCmd, do not call directly
+String multiChannelCmd(hubitat.zwave.Command cmd, ep) {
+	//logTrace "multiChannelCmd: ${cmd} (ep ${ep})"
 	if (ep > 0) {
-		cmd = zwave.multiChannelV3.multiChannelCmdEncap(destinationEndPoint:ep).encapsulate(cmd)
+		cmd = zwave.multiChannelV3.multiChannelCmdEncap(destinationEndPoint: ep).encapsulate(cmd)
 	}
 	return cmd.format()
 }
+// ~~~~~ end include jtp10181.zwaveDriverLibrary ~~~~~
 
+
+// ~~~~~ start include jtp10181.jtpUtilsLibrary ~~~~~
+//#include jtp10181.jtpUtilsLibrary
+/*******************************************************************
+ *******************************************************************
+ ***** Utilities Library by Jeff Page (@jtp10181)
+ *******************************************************************
+ *******************************************************************
+
+ Changelog:
+ 2023-05-18 - Added parameter value adjustment support
+ 2023-05-24 - Prevented check-in scheduling errors from invalid cron strings
+ 2023-10-25 - Reduced configVals writes; added common utility functions
+ 2023-11-08 - Added firmware-range support for parameter adjustments
+ 2024-01-28 - Updated logging setup for new and upgraded installs
+ 2024-06-15 - Added Z-Wave Long Range detection and range conversion helper
+ 2024-07-16 - Updated check-in handling for multi-target version reports
+ 2025-02-14 - Clearing all scheduled jobs during clearVariables / configure
+ --- Reworked saving/restoring of important states during clearVariables
+ --- Updated formatting and help info for 2.4.x platform
+ 2026-11-26 - Split from Z-Wave library; refactored parameter profiles/storage, association settings, and support info
+ 2026-12-08 - Added migration for legacy stored parameter values
+
+ *******************************************************************/
+
+import groovy.json.JsonSlurper
+//import groovy.transform.Field
+
+library(
+	author: 'Jeff Page (@jtp10181)',
+	category: 'utilities',
+	description: 'JTP Utilities Library',
+	name: 'jtpUtilsLibrary',
+	namespace: 'jtp10181',
+	documentationLink: ''
+)
 
 /*******************************************************************
  ***** Common Functions
-********************************************************************/
+ *******************************************************************/
+
 /*** Parameter Store Map Functions ***/
+//Using Data (Map) instead of State Variables
 @Field static Map<String, Map> configsList = new java.util.concurrent.ConcurrentHashMap()
 Integer getParamStoredValue(Integer paramNum) {
-	//Using Data (Map) instead of State Variables
-	Map configsMap = getParamStoredMap()
-	return safeToInt(configsMap[paramNum], null)
+	return safeToInt(paramStoredMap[paramNum], null)
 }
 
-void setParamStoredValue(Integer paramNum, Integer value) {
-	//Using Data (Map) instead of State Variables
-	TreeMap configsMap = getParamStoredMap()
-	configsMap[paramNum] = value
+void setParamStoredValue(Integer paramNum, Number value) {
+	getParamStoredMap()  //Ensure the map is initialized
 	configsList[device.id][paramNum] = value
-	//device.updateDataValue("configVals", configsMap.inspect())
 }
 
 Map getParamStoredMap() {
 	TreeMap configsMap = configsList[device.id]
 	if (configsMap == null) {
-		configsMap = [:]
-		if (device.getDataValue("configVals")) {
+		Map configsMapRaw = [:]
+		String configsRaw = device.getDataValue("configVals")
+		if (configsRaw) {
 			try {
-				configsMap = evaluate(device.getDataValue("configVals"))
+				//Can parse legacy string from map.inspect() or new custom format
+				String match = configsRaw.trim().replaceAll(/^\[|\]$/, '')
+				configsMapRaw = match.split(',').collectEntries { it.split(':').collect { it.trim() as Integer } }
+				logDebug "Loaded configVals from Map String"
 			}
-			catch(Exception e) {
-				logWarn("Clearing Invalid configVals: ${e}")
-				device.removeDataValue("configVals")
+			catch (Exception e) {
+				try {
+					//TODO: REMOVE Temporary fallback from short beta run using JSON
+					configsMapRaw = (new JsonSlurper().parseText(configsRaw)) as Map
+					logDebug "Loaded configVals from JSON"
+					runIn(2, 'setParamStoredMap')  //Save in proper format
+				}
+				catch (Exception e2) {
+					logErr("Clearing Invalid configVals: ${configsRaw}; Map String: ${e}; JsonSlurper: ${e2}")
+					device.removeDataValue("configVals")
+				}
 			}
 		}
+
+		//Convert the keys to Integers since they may have loaded as Strings
+		configsMap = new TreeMap()
+		configsMapRaw.each { key, value ->
+			Integer paramNum = safeToInt(key, null)
+			if (paramNum) configsMap[paramNum] = value
+		}
+
 		configsList[device.id] = configsMap
 	}
 	return configsMap
 }
 
-//Parameter List Functions
-//This will rebuild the list for the current model and firmware only as needed
+void setParamStoredMap() {
+	TreeMap configsMap = getParamStoredMap()
+	String configValues = configsMap.collect { key, value -> "${key}:${value}" }.join(", ")
+	device.updateDataValue("configVals", configValues)
+}
+
+/*** Parameter List Functions ***/
+//Rebuilds the parameter list for the current model and firmware
 //paramsList Structure: MODEL:[FIRMWARE:PARAM_MAPS]
-//PARAM_MAPS [num, name, title, description, size, defaultVal, options, firmVer]
+//PARAM_MAPS [num, name, title, description, size, defaultVal, options/range]
 @Field static Map<String, Map<String, List>> paramsList = new java.util.concurrent.ConcurrentHashMap()
 void updateParamsList() {
 	logDebug "Update Params List"
 	String devModel = state.deviceModel
-	Short modelNum = deviceModelShort
-	Short modelSeries = Math.floor(modelNum/10)
 	BigDecimal firmware = firmwareVersion
+	Map deviceParams = getDeviceParamProfile()
 
-	List<Map> tmpList = []
-	paramsMap.each { name, pMap ->
-		Map tmpMap = pMap.clone()
-		if (tmpMap.options) tmpMap.options = tmpMap.options?.clone()
-		if (tmpMap.range) tmpMap.range = (tmpMap.range).toString()
+	List<Map> builtParams = []
+	paramDefinitions.each { String name, Map definition ->
+		Integer num = deviceParams.find { paramNum, profileName -> profileName == name }?.key
+		if (num == null) return // Skip parameters not in this device profile
 
-		//Save the name
-		tmpMap.name = name
+		Map param = [name: name, num: num]
+		param.putAll(definition.clone())
+		if (param.options != null) { param.options = param.options.clone() }
+		if (param.range) { param.range = (param.range).toString() }
 
 		//Apply custom adjustments
-		tmpMap.changes.each { m, changes ->
-			if (m == devModel || m == modelNum || m ==~ /${modelSeries}X/) {
-				tmpMap.putAll(changes)
-				if (changes.options) { tmpMap.options = changes.options.clone() }
-			}
-		}
-		tmpMap.changesFR.each { m, changes ->
-			if (firmware >= m.getFrom() && firmware <= m.getTo()) {
-				tmpMap.putAll(changes)
-				if (changes.options) { tmpMap.options = changes.options.clone() }
+		param.changes?.each { m, changes ->
+			if (m == devModel) {
+				param.putAll(changes)
+				if (changes.options != null) { param.options = changes.options.clone() }
 			}
 		}
 		//Don't need this anymore
-		tmpMap.remove("changes")
-		tmpMap.remove("changesFR")
+		param.remove("changes")
 
-		//Set DEFAULT tag on the default
-		tmpMap.options.each { k, val ->
-			if (k == tmpMap.defaultVal) {
-				tmpMap.options[(k)] = "${val} [DEFAULT]"
-			}
+		//Set DEFAULT (*) tag on the default
+		if (param.options?.containsKey(param.defaultVal)) {
+			param.options[param.defaultVal] = "${param.options[param.defaultVal]} *"
 		}
 
-		//Save to the temp list
-		tmpList << tmpMap
-	}
-
-	//Remove invalid or not supported by firmware
-	tmpList.removeAll { it.num == null }
-	tmpList.removeAll { firmware < (it.firmVer ?: 0) }
-	tmpList.removeAll {
-		if (it.firmVerM) {
-			(firmware-(int)firmware)*100 < it.firmVerM[(int)firmware]
-		}
+		builtParams << param
 	}
 
 	//Save it to the static list
 	if (paramsList[devModel] == null) paramsList[devModel] = [:]
-	paramsList[devModel][firmware] = tmpList
+	paramsList[devModel][firmware] = builtParams
 }
 
-//Verify the list and build if its not populated
+//Combine parameter mappings for profiles matching this device's model and firmware
+Map<Integer, String> getDeviceParamProfile() {
+	String devModel = state.deviceModel
+	BigDecimal firmware = firmwareVersion
+
+	Map profiles = deviceFirmwareProfiles[devModel]?.profiles
+	if (!profiles) return [:]
+
+	List<Map> profilesMatch = profiles.values().findAll { Map profile ->
+		firmware >= (profile.minFirmware ?: 0.0) && (profile.maxFirmware == null || firmware <= profile.maxFirmware)
+	}
+
+	Map<Integer, String> combinedProfile = [:]
+	profilesMatch.each { Map profile -> combinedProfile.putAll(profileParams[profile.name]) }
+	combinedProfile = combinedProfile.findAll { paramNum, paramName -> paramName != null }
+
+	return combinedProfile
+}
+
+//Build the parameter list only when the current model/firmware entry is missing
 void verifyParamsList() {
 	String devModel = state.deviceModel
 	BigDecimal firmware = firmwareVersion
-	if (!paramsMap.settings?.fixed) fixParamsMap()
-	if (paramsList[devModel] == null) updateParamsList()
-	if (paramsList[devModel][firmware] == null) updateParamsList()
+	if (!paramDefinitions.settings?.fixed) { fixParamsMap() }
+	if (devModel) {
+		if (paramsList[devModel] == null) { updateParamsList() }
+		else if (paramsList[devModel][firmware] == null) { updateParamsList() }
+	}
 }
 
 //Gets full list of params
@@ -902,7 +1147,7 @@ List<Map> getConfigParams() {
 
 	//Try to get device model if not set
 	if (devModel) { verifyParamsList() }
-	else          { runInMillis(200, setDevModel) }
+	else { runInMillis(200, 'setDevModel') }
 	//Bail out if unknown device
 	if (!devModel || devModel == "UNK00") return []
 
@@ -912,11 +1157,11 @@ List<Map> getConfigParams() {
 //Get a single param by name or number
 Map getParam(String search) {
 	verifyParamsList()
-	return configParams.find{ it.name == search }
+	return configParams.find { it.name == search }
 }
 Map getParam(Number search) {
 	verifyParamsList()
-	return configParams.find{ it.num == search }
+	return configParams.find { it.num == search }
 }
 
 //Convert Param Value if Needed
@@ -937,68 +1182,155 @@ BigDecimal getParamValue(Map param) {
 	return paramVal
 }
 
+//Gets list of Association settings for the current device model
+@Field static final int defaultMaxAssocNodes = 5
+List<Map> getAssociationSettings() {
+	if (!device) return []
+
+	String devModel = state.deviceModel
+	Map associations = deviceFirmwareProfiles[devModel]?.associations
+	if (!associations) return []
+
+	List<Map> associationList = associations.collect { Integer group, String name ->
+		[group: group, name: name, maxNodes: defaultMaxAssocNodes]
+	}
+
+	return associationList
+}
+
+//Get max configured association group number
+Integer getMaxAssocGroups() {
+	Integer groups = associationSettings*.group.max() ?: 1
+	return groups
+}
+
+Integer getMaxAssocNodes(grp) {
+	return associationSettings.find { it.group == grp }?.maxNodes ?: 1
+}
+
 /*** Preference Helpers ***/
 String fmtTitle(String str) {
 	return "<strong>${str}</strong>"
 }
 String fmtDesc(String str) {
-	return "<div style='font-size: 85%; font-style: italic; padding: 1px 0px 4px 2px;'>${str}</div>"
-}
-String fmtHelpInfo(String str) {
-	String info = "${DRIVER} v${VERSION}"
-	String prefLink = "<a href='${COMM_LINK}' target='_blank'>${str}<br><div style='font-size: 70%;'>${info}</div></a>"
-	String topStyle = "style='font-size: 18px; padding: 1px 12px; border: 2px solid Crimson; border-radius: 6px;'" //SlateGray
-	String topLink = "<a ${topStyle} href='${COMM_LINK}' target='_blank'>${str}<br><div style='font-size: 14px;'>${info}</div></a>"
-
-	return "<div style='font-size: 160%; font-style: bold; padding: 2px 0px; text-align: center;'>${prefLink}</div>" +
-		"<div style='text-align: center; position: absolute; top: 46px; right: 60px; padding: 0px;'><ul class='nav'><li>${topLink}</ul></li></div>"
+	List<Integer> version = location.hub.firmwareVersionString.tokenize('.').collect { it.toInteger() }
+	if (version.size() >= 2 && (version[0] > 2 || (version[0] == 2 && version[1] >= 4))) {
+		return "<div style='padding: 0px 0px 4px 6px; line-height:1.4;'>${str}</div>"
+	} else {
+		return "<div style='font-size: 85%; padding: 1px 0px 4px 2px;'>${str}</div>"
+	}
 }
 
-private getTimeOptionsRange(String name, Integer multiplier, List range) {
-	return range.collectEntries{ [(it*multiplier): "${it} ${name}${it == 1 ? '' : 's'}"] }
+String getInfoLink() {
+	String text = "Community Support"
+	String pkgName = ((PACKAGE ?: '') + " ${DRIVER}").trim()
+	String css = """
+		<style>
+		.community-support {
+			display: inline-flex; flex-direction: column; align-items: center;
+			gap: 0px; padding: 2px 16px; border: 2px solid Crimson;
+			border-radius: 6px; color: inherit; text-decoration: none; line-height: 1.2;
+		}
+		.community-support:hover { background-color: rgba(63, 81, 181, .12); }
+		:root[data-hubitat-theme=dark] .community-support:hover { background-color: rgba(159, 168, 184, .12); }
+		.community-support:hover, .community-support:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+		.community-support .support-large { font-size: 140%; }
+		.community-support .support-regular { font-size: 110%; }
+		</style>""".stripIndent().trim()
+	String htmlTag = """
+		<a class='community-support' href='${COMM_LINK}' target='_blank' rel='noopener noreferrer'>
+			<span class='support-regular'>${pkgName}</span>
+			<span class='support-large'>${text}</span>
+			<span class='support-regular'>v${VERSION}</span>
+		</a>""".stripIndent().trim()
+
+	return "${css}<div style='text-align:center;'>${htmlTag}</div>"
+}
+
+//Use this at top of preferences, example: input(helpInfoInput)
+Map getHelpInfoInput() {
+	return [name: "helpInfo", type: "hidden", title: "<div style='text-align:center;'>✦ Support Information ✦</div>", description: "<div style='padding-top:8px;'>${infoLink}</div>"]
+}
+
+//Adds fake command with support info link
+command "✦ SupportInfo ✦", [[name: "${infoLink}"]]
+void "✦ SupportInfo ✦"() { log.info "${infoLink}" }
+
+Map getTimeOptionsRange(String name, Integer multiplier, List range) {
+	return range.collectEntries { [(it * multiplier): "${it} ${name}${it == 1 ? '' : 's'}"] }
+}
+
+Map getBrightnessOptions() {
+	Map options = [1: "1%"]
+	for (x = 5; x < 100; x += 5) { options << [(x): "${x}%"] }
+	options << [99: "99%"]
+	return options
+}
+
+Map getRampRateOptions() {
+	return getTimeOptionsRange("Second", 1, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 20, 25, 30, 45, 60, 75, 90])
+}
+
+Map getAutoOnOffIntervalOptions() {
+	Map options = [0: "Disabled"]
+	options << getTimeOptionsRange("Minute", 1, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 25, 30, 45])
+	options << getTimeOptionsRange("Hour", 60, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 18])
+	options << getTimeOptionsRange("Day", (60 * 24), [1, 2, 3, 4, 5, 6])
+	options << getTimeOptionsRange("Week", (60 * 24 * 7), [1, 2, 3, 4])
+	return options
 }
 
 /*** Other Helper Functions ***/
-void updateSyncingStatus(Integer delay=2) {
-	runIn(delay, refreshSyncStatus)
-	sendEvent(name:"syncStatus", value:"Syncing...")
+void updateSyncingStatus(Integer delay = 2) {
+	runIn(delay, 'refreshSyncStatus')
+	sendEvent(name: "syncStatus", value: "Syncing...")
 }
 
 void refreshSyncStatus() {
 	Integer changes = pendingChanges
-	sendEvent(name:"syncStatus", value:(changes ? "${changes} Pending Changes" : "Synced"))
-	device.updateDataValue("configVals", getParamStoredMap()?.inspect())
+	sendEvent(name: "syncStatus", value: (changes ? "${changes} Pending Changes" : "Synced"))
+	if (changes == 0 && state.deviceSync) { state.remove("deviceSync") }
+	setParamStoredMap()
+}
+
+boolean isCheckInDisabled() {
+	if (settings.dailyUsageCheckIn != false) return false
+	unschedule("doCheckIn")
+	return true
 }
 
 void updateLastCheckIn() {
-	def nowDate = new Date()
+	Date nowDate = new Date()
 	state.lastCheckInDate = convertToLocalTimeString(nowDate)
 
+	if (isCheckInDisabled()) return
 	Long lastExecuted = state.lastCheckInTime ?: 0
 	Long allowedMil = 24 * 60 * 60 * 1000   //24 Hours
 	if (lastExecuted + allowedMil <= nowDate.time) {
 		state.lastCheckInTime = nowDate.time
-		if (lastExecuted) runIn(4, doCheckIn)
+		if (lastExecuted) runIn(2, 'doCheckIn')
 		scheduleCheckIn()
 	}
 }
 
 void scheduleCheckIn() {
-	def cal = Calendar.getInstance()
-	cal.add(Calendar.MINUTE, -1)
-	Integer hour = cal[Calendar.HOUR_OF_DAY]
-	Integer minute = cal[Calendar.MINUTE]
-	schedule( "0 ${minute} ${hour} * * ?", doCheckIn)
+	if (isCheckInDisabled()) return
+	unschedule("doCheckIn")
+	runIn(86340, "doCheckIn")
 }
 
 void doCheckIn() {
-	String devModel = (state.deviceModel ?: "NA") + (state.subModel ? ".${state.subModel}" : "")
-	String checkUri = "http://jtp10181.gateway.scarf.sh/${DRIVER}/chk-${devModel}-v${VERSION}"
+	if (isCheckInDisabled()) return
+
+	scheduleCheckIn()
+	String pkg = PACKAGE ?: DRIVER
+	String devModel = (state.deviceModel ?: (PACKAGE ? DRIVER : "NA")) + (state.subModel ? ".${state.subModel}" : "")
+	String checkUri = "http://jtp10181.gateway.scarf.sh/${pkg}/chk-${devModel}-v${VERSION}"
 
 	try {
-		httpGet(uri:checkUri, timeout:4) { logDebug "Driver ${DRIVER} ${devModel} v${VERSION}" }
-		state.lastCheckInTime = (new Date()).time
-	} catch (Exception e) { }
+		httpGet(uri: checkUri, timeout: 4) { logDebug "Driver ${pkg} ${devModel} v${VERSION}" }
+		state.lastCheckInTime = now()
+	} catch (ignored) {}
 }
 
 Integer getPendingChanges() {
@@ -1006,7 +1338,7 @@ Integer getPendingChanges() {
 		Integer paramVal = getParamValueAdj(param)
 		((paramVal != null) && (paramVal != getParamStoredValue(param.num)))
 	}
-	Integer pendingAssocs = Math.ceil(getConfigureAssocsCmds()?.size()/2) ?: 0
+	Integer pendingAssocs = Math.ceil(getConfigureAssocsCmds()?.size() / 2) ?: 0
 	return (!state.resyncAll ? (configChanges + pendingAssocs) : configChanges)
 }
 
@@ -1019,12 +1351,13 @@ String getAssocDNIsSetting(grp) {
 List getAssocDNIsSettingNodeIds(grp) {
 	String dni = getAssocDNIsSetting(grp)
 	List nodeIds = convertHexListToIntList(dni.split(","))
+	Integer maxNodes = getMaxAssocNodes(grp)
 
 	if (dni && !nodeIds) {
 		logWarn "'${dni}' is not a valid value for the 'Device Associations - Group ${grp}' setting.  All z-wave devices have a 2 character Device Network ID and if you're entering more than 1, use commas to separate them."
 	}
-	else if (nodeIds.size() > maxAssocNodes) {
-		logWarn "The 'Device Associations - Group ${grp}' setting contains more than ${maxAssocNodes} IDs so some (or all) may not get associated."
+	else if (nodeIds.size() > maxNodes) {
+		logWarn "The 'Device Associations - Group ${grp}' setting contains more than ${maxNodes} IDs so some (or all) may not get associated."
 	}
 
 	return nodeIds
@@ -1035,30 +1368,31 @@ void clearVariables() {
 	logWarn "Clearing state variables and data..."
 
 	//Backup
-	String devModel = state.deviceModel
-	def engTime = state.energyTime
+	List saveList = ["deviceModel", "resyncAll", "deviceSync", "energyTime", "lifeline"]
+	Map saveMap = state.findAll { saveList.contains(it.key) && it.value != null }
 
 	//Clears State Variables
 	state.clear()
 
 	//Clear Config Data
-	configsList["${device.id}"] = [:]
+	configsList[device.id] = [:]
 	device.removeDataValue("configVals")
 	//Clear Data from other Drivers
 	device.removeDataValue("zwaveAssociationG1")
 	device.removeDataValue("zwaveAssociationG2")
 	device.removeDataValue("zwaveAssociationG3")
 
-	//Restore
-	if (devModel) state.deviceModel = devModel
-	if (engTime) state.energyTime = engTime
-	state.resyncAll = true
+	//Clear Schedules
+	unschedule()
+
+	//Restore Saved States
+	state.putAll(saveMap)
 }
 
 //Stash the model in a state variable
 String setDevModel(BigDecimal firmware) {
 	if (!device) return
-	def devTypeId = convertIntListToHexList([safeToInt(device.getDataValue("deviceType")),safeToInt(device.getDataValue("deviceId"))],4)
+	def devTypeId = convertIntListToHexList([safeToInt(device.getDataValue("manufacturer")), safeToInt(device.getDataValue("deviceType")), safeToInt(device.getDataValue("deviceId"))], 2)
 	String devModel = deviceModelNames[devTypeId.join(":")] ?: "UNK00"
 	if (!firmware) { firmware = firmwareVersion }
 
@@ -1067,19 +1401,16 @@ String setDevModel(BigDecimal firmware) {
 	logDebug "Set Device Info - Model: ${devModel} | Firmware: ${firmware}"
 
 	if (devModel == "UNK00") {
-		logWarn "Unsupported Device USE AT YOUR OWN RISK: ${devTypeId}"
-		state.WARNING = "Unsupported Device Model - USE AT YOUR OWN RISK!"
+		logWarn "Unknown Device USE AT YOUR OWN RISK: ${devTypeId}"
+		state["*WARNING"] = "Unknown Device Model - USE AT YOUR OWN RISK!"
+	} else {
+		state.remove("*WARNING")
 	}
-	else state.remove("WARNING")
 
 	//Setup parameters if not set
 	verifyParamsList()
 
 	return devModel
-}
-
-Integer getDeviceModelShort() {
-	return safeToInt(state.deviceModel?.drop(3))
 }
 
 BigDecimal getFirmwareVersion() {
@@ -1101,24 +1432,56 @@ String convertToLocalTimeString(dt) {
 	}
 }
 
-List convertIntListToHexList(intList, pad=2) {
-	def hexList = []
-	intList?.each {
-		hexList.add(Integer.toHexString(it).padLeft(pad, "0").toUpperCase())
+List convertIntListToHexList(intList, minBytes = 1) {
+	if (!intList) return []
+	return intList.collect {
+		hubitat.helper.HexUtils.integerToHexString(it as Integer, minBytes).toUpperCase()
 	}
-	return hexList
 }
 
 List convertHexListToIntList(String[] hexList) {
-	def intList = []
-	hexList?.each {
+	List<Integer> intList = []
+	hexList?.each { String hex ->
 		try {
-			it = it.trim()
-			intList.add(Integer.parseInt(it, 16))
+			intList << Integer.parseInt(hex?.trim(), 16)
 		}
-		catch (e) { }
+		catch (NumberFormatException ignored) {}
 	}
 	return intList
+}
+
+Integer convertLevel(level, userLevel = false) {
+	if (levelCorrection) {
+		Integer brightMax = getParamValue("maximumBrightness")
+		Integer brightMin = getParamValue("minimumBrightness")
+		brightMax = (brightMax == 99) ? 100 : brightMax
+		brightMin = (brightMin == 1) ? 0 : brightMin
+
+		//Prevent divide by zero or negatives if max <= min somehow
+		Integer brightnessRange = validateRange(brightMax - brightMin, 100, 1, 100)
+
+		if (userLevel) {
+			//This converts what the user selected into a physical level within the min/max range
+			level = (brightnessRange * (level / 100)) + brightMin
+			state.levelActual = level
+			level = validateRange(Math.round(level), brightMax, brightMin, brightMax)
+		} else {
+			//This takes the true physical level and converts to what we want to show to the user
+			if (Math.round(state.levelActual ?: 0) == level) {
+				level = state.levelActual
+			} else {
+				state.levelActual = level
+			}
+
+			level = ((level - brightMin) / brightnessRange) * 100
+			level = validateRange(Math.round(level), 100, 1, 100)
+		}
+	}
+	else if (state.levelActual) {
+		state.remove("levelActual")
+	}
+
+	return level
 }
 
 Integer validateRange(val, Integer defaultVal, Integer lowVal, Integer highVal) {
@@ -1132,13 +1495,13 @@ Integer validateRange(val, Integer defaultVal, Integer lowVal, Integer highVal) 
 	}
 }
 
-Integer safeToInt(val, defaultVal=0) {
+Integer safeToInt(val, defaultVal = 0) {
 	if ("${val}"?.isInteger())		{ return "${val}".toInteger() }
 	else if ("${val}"?.isNumber())	{ return "${val}".toDouble()?.round() }
 	else { return defaultVal }
 }
 
-BigDecimal safeToDec(val, defaultVal=0, roundTo=-1) {
+BigDecimal safeToDec(val, defaultVal = 0, roundTo = -1) {
 	BigDecimal decVal = "${val}"?.isNumber() ? "${val}".toBigDecimal() : defaultVal
 	if (roundTo == 0)		{ decVal = Math.round(decVal) }
 	else if (roundTo > 0)	{ decVal = decVal.setScale(roundTo, BigDecimal.ROUND_HALF_UP).stripTrailingZeros() }
@@ -1147,16 +1510,17 @@ BigDecimal safeToDec(val, defaultVal=0, roundTo=-1) {
 }
 
 Boolean isDuplicateCommand(Long lastExecuted, Long allowedMil) {
-	!lastExecuted ? false : (lastExecuted + allowedMil > new Date().time)
+	!lastExecuted ? false : (lastExecuted + allowedMil > now())
 }
 
 
 /*******************************************************************
  ***** Logging Functions
-********************************************************************/
+ *******************************************************************/
 //Logging Level Options
-@Field static final Map LOG_LEVELS = [0:"Error", 1:"Warn", 2:"Info", 3:"Debug", 4:"Trace"]
-@Field static final Map LOG_TIMES = [0:"Indefinitely", 30:"30 Minutes", 60:"1 Hour", 120:"2 Hours", 180:"3 Hours", 360:"6 Hours", 720:"12 Hours", 1440:"24 Hours"]
+@Field static final Map LOG_LEVELS = [0: "Error", 1: "Warn", 2: "Info", 3: "Debug", 4: "Trace"]
+@Field static final Map LOG_TIMES = [0  : "Indefinitely", 30: "30 Minutes", 60: "1 Hour", 120: "2 Hours",
+									 180: "3 Hours", 360: "6 Hours", 720: "12 Hours", 1440: "24 Hours"]
 
 /*//Command to set log level, OPTIONAL. Can be copied to driver or uncommented here
 command "setLogLevel", [ [name:"Select Level*", description:"Log this type of message and above", type: "ENUM", constraints: LOG_LEVELS],
@@ -1165,25 +1529,28 @@ command "setLogLevel", [ [name:"Select Level*", description:"Log this type of me
 
 //Additional Preferences
 preferences {
+	input name: "dailyUsageCheckIn", type: "bool", title: fmtTitle("Daily Usage Check-In"),
+		description: fmtDesc("Daily check-in helps count users and devices running this driver. It sends the driver name, device model, and version; no other details are sent." +
+			"<br><strong>Status:</strong>&nbsp;&nbsp;${settings?.dailyUsageCheckIn == false ? '❌ Disabled' : '✅ Enabled'}"),
+		defaultValue: true
+
 	//Logging Options
 	input name: "logLevel", type: "enum", title: fmtTitle("Logging Level"),
 		description: fmtDesc("Logs selected level and above"), defaultValue: 3, options: LOG_LEVELS
 	input name: "logLevelTime", type: "enum", title: fmtTitle("Logging Level Time"),
-		description: fmtDesc("Time to enable Debug/Trace logging"),defaultValue: 30, options: LOG_TIMES
-	//Help Link
-	input name: "helpInfo", type: "hidden", title: fmtHelpInfo("Community Link")
+		description: fmtDesc("Time to enable Debug/Trace logging"), defaultValue: 30, options: LOG_TIMES
 }
 
 //Call this function from within updated() and configure() with no parameters: checkLogLevel()
-void checkLogLevel(Map levelInfo = [level:null, time:null]) {
-	unschedule(logsOff)
+void checkLogLevel(Map levelInfo = [level: null, time: null]) {
+	unschedule("logsOff")
 	//Set Defaults
 	if (settings.logLevel == null) {
-		device.updateSetting("logLevel",[value:"3", type:"enum"])
+		device.updateSetting("logLevel", [value: "3", type: "enum"])
 		levelInfo.level = 3
 	}
 	if (settings.logLevelTime == null) {
-		device.updateSetting("logLevelTime",[value:"30", type:"enum"])
+		device.updateSetting("logLevelTime", [value: "30", type: "enum"])
 		levelInfo.time = 30
 	}
 	//Schedule turn off and log as needed
@@ -1191,7 +1558,7 @@ void checkLogLevel(Map levelInfo = [level:null, time:null]) {
 	String logMsg = "Logging Level is: ${LOG_LEVELS[levelInfo.level]} (${levelInfo.level})"
 	if (levelInfo.level >= 3 && levelInfo.time > 0) {
 		logMsg += " for ${LOG_TIMES[levelInfo.time]}"
-		runIn(60*levelInfo.time, logsOff)
+		runIn(60 * levelInfo.time, 'logsOff')
 	}
 	logInfo(logMsg)
 
@@ -1200,10 +1567,13 @@ void checkLogLevel(Map levelInfo = [level:null, time:null]) {
 }
 
 //Function for optional command
-void setLogLevel(String levelName, String timeName=null) {
-	Integer level = LOG_LEVELS.find{ levelName.equalsIgnoreCase(it.value) }.key
-	Integer time = LOG_TIMES.find{ timeName.equalsIgnoreCase(it.value) }.key
-	device.updateSetting("logLevel",[value:"${level}", type:"enum"])
+void setLogLevel(String levelName, String timeName = null) {
+	Integer level = LOG_LEVELS.find { levelName.equalsIgnoreCase(it.value) }.key
+	Integer time = LOG_TIMES.find { timeName.equalsIgnoreCase(it.value) }.key
+	Map levelInfo = getLogLevelInfo()
+	if (levelInfo.level <= 2) state.lastLogLevel = levelInfo.level
+	device.updateSetting("logLevel", [value: "${level}", type: "enum"])
+	device.updateSetting("logLevelTime", [value: "${time}", type: "enum"])
 	checkLogLevel(level: level, time: time)
 }
 
@@ -1216,7 +1586,7 @@ Map getLogLevelInfo() {
 //Legacy Support
 void debugLogsOff() {
 	device.removeSetting("logEnable")
-	device.updateSetting("debugEnable",[value:false, type:"bool"])
+	device.updateSetting("debugEnable", [value: false, type: "bool"])
 }
 
 //Current Support
@@ -1224,7 +1594,7 @@ void logsOff() {
 	logWarn "Debug and Trace logging disabled..."
 	if (logLevelInfo.level >= 3) {
 		Integer lastLvl = state.lastLogLevel != null ? state.lastLogLevel as Integer : 2
-		device.updateSetting("logLevel",[value:lastLvl.toString(), type:"enum"])
+		device.updateSetting("logLevel", [value: lastLvl.toString(), type: "enum"])
 		logWarn "Logging Level is: ${LOG_LEVELS[lastLvl]} (${lastLvl})"
 	}
 }
@@ -1234,14 +1604,15 @@ void logErr(String msg) {
 	log.error "${device.displayName}: ${msg}"
 }
 void logWarn(String msg) {
-	if (logLevelInfo.level>=1) log.warn "${device.displayName}: ${msg}"
+	if (logLevelInfo.level >= 1) log.warn "${device.displayName}: ${msg}"
 }
 void logInfo(String msg) {
-	if (logLevelInfo.level>=2) log.info "${device.displayName}: ${msg}"
+	if (logLevelInfo.level >= 2) log.info "${device.displayName}: ${msg}"
 }
 void logDebug(String msg) {
-	if (logLevelInfo.level>=3) log.debug "${device.displayName}: ${msg}"
+	if (logLevelInfo.level >= 3) log.debug "${device.displayName}: ${msg}"
 }
 void logTrace(String msg) {
-	if (logLevelInfo.level>=4) log.trace "${device.displayName}: ${msg}"
+	if (logLevelInfo.level >= 4) log.trace "${device.displayName}: ${msg}"
 }
+// ~~~~~ end include jtp10181.jtpUtilsLibrary ~~~~~
