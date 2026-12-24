@@ -220,7 +220,7 @@ void debugShowVars() {
 	powerFailure: [ num: 1,
 		title: "Behavior After Power Failure",
 		size: 1, defaultVal: 0,
-		options: [1:"Restores Last Status", 0:"Forced to Off", 1:"Forced to On"],
+		options: [1:"Restores Last Status", 0:"Forced to Off", 2:"Forced to On"],
 	],
 	//Input Types
 	swIn1: [ num: 20,
