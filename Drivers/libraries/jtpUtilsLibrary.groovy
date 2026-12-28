@@ -22,7 +22,6 @@
 
  *******************************************************************/
 
-import groovy.json.JsonOutput
 import groovy.json.JsonSlurper
 import groovy.transform.Field
 
@@ -58,29 +57,30 @@ Map getParamStoredMap() {
 		String configsRaw = device.getDataValue("configVals")
 		if (configsRaw) {
 			try {
-				configsMapRaw = (new JsonSlurper().parseText(configsRaw)) as Map
-				logDebug "Loaded configVals from JSON"
+				//Can parse legacy string from map.inspect() or new custom format
+				String match = configsRaw.trim().replaceAll(/^\[|\]$/, '')
+				configsMapRaw = match.split(',').collectEntries { it.split(':').collect { it.trim() as Integer } }
+				logDebug "Loaded configVals from Map String"
 			}
 			catch (Exception e) {
 				try {
-					//Try to parse legacy string from map.inspect()
-					String match = (configsRaw =~ /\[(.*)\]/)[0][1]
-					configsMapRaw = match.split(',').collectEntries { it.split(':').collect { it.trim() as Integer } }
-					logDebug "Loaded configVals from Map String"
-					runIn(2, "setParamStoredMap")  //Save back as JSON
+					//TODO: REMOVE Temporary fallback from short beta run using JSON
+					configsMapRaw = (new JsonSlurper().parseText(configsRaw)) as Map
+					logDebug "Loaded configVals from JSON"
+					runIn(2, 'setParamStoredMap')  //Save in proper format
 				}
 				catch (Exception e2) {
-					logErr("Clearing Invalid configVals: ${configsRaw}; JsonSlurper: ${e}; Legacy: ${e2}")
+					logErr("Clearing Invalid configVals: ${configsRaw}; Map String: ${e}; JsonSlurper: ${e2}")
 					device.removeDataValue("configVals")
 				}
 			}
 		}
 
-		//Convert the keys to Integers since they are Strings in JSON
+		//Convert the keys to Integers since they may have loaded as Strings
 		configsMap = new TreeMap()
 		configsMapRaw.each { key, value ->
 			Integer paramNum = safeToInt(key, null)
-			if (paramNum != null) configsMap[paramNum] = value
+			if (paramNum) configsMap[paramNum] = value
 		}
 
 		configsList[device.id] = configsMap
@@ -90,8 +90,8 @@ Map getParamStoredMap() {
 
 void setParamStoredMap() {
 	TreeMap configsMap = getParamStoredMap()
-	String configJson = JsonOutput.toJson(configsMap) as String
-	device.updateDataValue("configVals", configJson)
+	String configValues = configsMap.collect { key, value -> "${key}:${value}" }.join(", ")
+	device.updateDataValue("configVals", configValues)
 }
 
 /*** Parameter List Functions ***/
@@ -279,12 +279,12 @@ String getInfoLink() {
 
 //Use this at top of preferences, example: input(helpInfoInput)
 Map getHelpInfoInput() {
-	return [name: "helpInfo", type: "hidden", title: "<div style='text-align:center;'>\u2726 Support Information \u2726</div>", description: "<div style='padding-top:8px;'>${infoLink}</div>"]
+	return [name: "helpInfo", type: "hidden", title: "<div style='text-align:center;'>✦ Support Information ✦</div>", description: "<div style='padding-top:8px;'>${infoLink}</div>"]
 }
 
 //Adds fake command with support info link
-command "\u2726 SupportInfo \u2726", [[name: "${infoLink}"]]
-void "\u2726 SupportInfo \u2726"() { log.info "${infoLink}" }
+command "✦ SupportInfo ✦", [[name: "${infoLink}"]]
+void "✦ SupportInfo ✦"() { log.info "${infoLink}" }
 
 Map getTimeOptionsRange(String name, Integer multiplier, List range) {
 	return range.collectEntries { [(it * multiplier): "${it} ${name}${it == 1 ? '' : 's'}"] }
@@ -431,10 +431,10 @@ String setDevModel(BigDecimal firmware) {
 	logDebug "Set Device Info - Model: ${devModel} | Firmware: ${firmware}"
 
 	if (devModel == "UNK00") {
-		logWarn "Unsupported Device USE AT YOUR OWN RISK: ${devTypeId}"
-		state.WARNING = "Unsupported Device Model - USE AT YOUR OWN RISK!"
+		logWarn "Unknown Device USE AT YOUR OWN RISK: ${devTypeId}"
+		state["*WARNING"] = "Unknown Device Model - USE AT YOUR OWN RISK!"
 	} else {
-		state.remove("WARNING")
+		state.remove("*WARNING")
 	}
 
 	//Setup parameters if not set
@@ -561,7 +561,7 @@ command "setLogLevel", [ [name:"Select Level*", description:"Log this type of me
 preferences {
 	input name: "dailyUsageCheckIn", type: "bool", title: fmtTitle("Daily Usage Check-In"),
 		description: fmtDesc("Daily check-in helps count users and devices running this driver. It sends the driver name, device model, and version; no other details are sent." +
-			"<br><strong>Status:</strong>&nbsp;&nbsp;${settings?.dailyUsageCheckIn == false ? '&#10060; Disabled' : '&#9989; Enabled'}"),
+			"<br><strong>Status:</strong>&nbsp;&nbsp;${settings?.dailyUsageCheckIn == false ? '❌ Disabled' : '✅ Enabled'}"),
 		defaultValue: true
 
 	//Logging Options
@@ -602,8 +602,8 @@ void setLogLevel(String levelName, String timeName = null) {
 	Integer time = LOG_TIMES.find { timeName.equalsIgnoreCase(it.value) }.key
 	Map levelInfo = getLogLevelInfo()
 	if (levelInfo.level <= 2) state.lastLogLevel = levelInfo.level
-	device.updateSetting("logLevel", [value: "${level}", type: "enum"])
-	device.updateSetting("logLevelTime", [value: "${time}", type: "enum"])
+	device.updateSetting("logLevel", [value: level.toString(), type: "enum"])
+	device.updateSetting("logLevelTime", [value: time.toString(), type: "enum"])
 	checkLogLevel(level: level, time: time)
 }
 

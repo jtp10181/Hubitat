@@ -10,11 +10,17 @@
  *
 
  TODO: Add multichannel association support for all devices
- TODO: Add feature to allow to change some settings from dropdown options to a range
  TODO: Pull in zwave JS settings info for any future missing settings
  TODO: Investigate if we can change the input names to the actual setting names instead of configParam#
 
 Changelog:
+
+## [2.0.5.3] BETA - 2026-12-28 (@jtp10181)
+  - Added a Prefer Range Inputs setting for compatible configuration parameters
+  - Added optional numeric ranges for timer, ramp rate, and brightness settings
+  - Added deviceTypeUpdated and automatic configure after changing driver types
+  - Improved migration and fallback handling for stored parameter values
+  - Updated unknown-device warnings and internal warning state
 
 ## [2.0.5.2] BETA - 2026-12-08 (@jtp10181)
   - Added firmware-specific settings for newer ZEN72, ZEN74, and ZEN77 firmware
@@ -261,7 +267,7 @@ https://github.com/krlaframboise/SmartThings/tree/master/devicetypes/zooz/
 
 import groovy.transform.Field
 
-@Field static final String VERSION = "2.0.5.2-beta"
+@Field static final String VERSION = "2.0.5.3-beta"
 @Field static final String DRIVER = "Zooz-Dimmers"
 @Field static final String COMM_LINK = "https://community.hubitat.com/t/zooz-zen-switches-dimmers-advanced/58649"
 @Field static final Map deviceModelNames = [
@@ -326,11 +332,11 @@ metadata {
 		input(helpInfoInput)
 		configParams.each { param ->
 			if (!param.hidden) {
-				if (param.options) {
+				if (param.options && !(preferRange && param.range)) {
 					Integer paramVal = getParamValue(param)
 					input "configParam${param.num}", "enum",
 						title: fmtTitle("${param.title}"),
-						description: fmtDesc("&bull; Parameter #${param.num}, Selected: ${paramVal}" + (param?.description ? "<br>&bull; ${param?.description}" : '')),
+						description: fmtDesc("• Parameter #${param.num}, Selected: ${paramVal}" + (param?.description ? "<br>• ${param?.description}" : '')),
 						defaultValue: param.defaultVal,
 						options: param.options,
 						required: false
@@ -338,7 +344,7 @@ metadata {
 				else if (param.range) {
 					input "configParam${param.num}", "number",
 						title: fmtTitle("${param.title}"),
-						description: fmtDesc("&bull; Parameter #${param.num}, Range: ${(param.range).toString()}, DEFAULT: ${param.defaultVal}" + (param?.description ? "<br>&bull; ${param?.description}" : '')),
+						description: fmtDesc("• Parameter #${param.num}, Range: ${(param.range).toString()}, DEFAULT: ${param.defaultVal}" + (param?.description ? "<br>• ${param?.description}" : '')),
 						defaultValue: param.defaultVal,
 						range: param.range,
 						required: false
@@ -350,7 +356,7 @@ metadata {
 			associationSettings.findAll { it.group > 1 }.each { association ->
 				input "assocDNI${association.group}", "string", required: false,
 					title: fmtTitle("Associations: Group ${association.group} (${association.name})"),
-					description: fmtDesc("${association.name} &bull; Supports up to ${association.maxNodes} Hex Device IDs separated by commas. Check device documentation for more information. Save as blank or 0 to clear.")
+					description: fmtDesc("${association.name} • Supports up to ${association.maxNodes} Hex Device IDs separated by commas. Check device documentation for more information. Save as blank or 0 to clear.")
 			}
 		} else {
 			input "assocEnabled", "hidden", title: fmtTitle("Associations Not Available"),
@@ -372,6 +378,11 @@ metadata {
 		input "levelOff", "bool",
 			title: fmtTitle("Set Level when Turned Off"),
 			description: fmtDesc("When enabled, turning off the dimmer also sets its brightness level to 0%. By default, the level stays at its previous setting."),
+			defaultValue: false
+
+		input "preferRange", "bool",
+			title: fmtTitle("Prefer Range Inputs"),
+			description: fmtDesc("When enabled, range inputs will be shown for some settings instead of drop down menus. This allows for more precise control over the values."),
 			defaultValue: false
 
 		input "sceneReverse", "bool",
@@ -610,6 +621,7 @@ void debugShowVars() {
 		title      : "Auto Turn-Off Timer",
 		description: "Auto-off timer will automatically turn the dimmer off after x minutes once it has been turned on.",
 		size       : 4, defaultVal: 0,
+		range      : "0..65535",
 		options    : [:] // autoOnOffIntervalOptions
 	],
 	autoOnEnabled        : [
@@ -622,6 +634,7 @@ void debugShowVars() {
 		title      : "Auto Turn-On Timer",
 		description: "Auto-on timer will automatically turn the dimmer on after x minutes once it has been turned off.",
 		size       : 4, defaultVal: 0,
+		range      : "0..65535",
 		options    : [:] // autoOnOffIntervalOptions
 	],
 	powerFailure         : [
@@ -635,6 +648,7 @@ void debugShowVars() {
 		description: "Sets the physical fade-in/fade-out speed for manual on/off taps, in seconds, to reach full brightness or turn off.",
 		size       : 1,
 		defaultVal : 1,
+		range      : "0..99",
 		options    : [0: "Instant On/Off"], // rampRateOptions
 	],
 	rampRateOn           : [
@@ -642,18 +656,21 @@ void debugShowVars() {
 		title      : "Physical Ramp Rate ON",
 		description: "Sets the physical fade-in speed when the top paddle is pressed, in seconds, to reach full brightness.",
 		size       : 1, defaultVal: 0,
+		range      : "0..99",
 		options    : [0: "Instant On"], // rampRateOptions
 	],
 	rampRateOff          : [
 		title      : "Physical Ramp Rate OFF",
 		description: "Sets the physical fade-out speed when the bottom paddle is pressed, in seconds, to turn off.",
 		size       : 1, defaultVal: 2,
+		range      : "0..99",
 		options    : [0: "Instant Off"] // rampRateOptions
 	],
 	holdRampRate         : [
 		title      : "Dimming Speed",
 		description: "Set the number of seconds it takes to get from 0% to 100% brightness when pressing and holding the paddle (physical dimming).",
 		size       : 1, defaultVal: 5,
+		range      : "1..99",
 		options    : [:] // rampRateOptions
 	],
 	zwaveRampRate        : [
@@ -672,12 +689,14 @@ void debugShowVars() {
 		title      : "Minimum Brightness",
 		description: "Set the minimum brightness level (in %) for your dimmer. You won't be able to dim the light below the set value.",
 		size       : 1, defaultVal: 1,
+		range      : "1..99",
 		options    : [:] // brightnessOptions
 	],
 	maximumBrightness    : [
 		title      : "Maximum Brightness",
 		description: "Set the maximum brightness level (in %) for your dimmer. You won't be able to add brightness to the light beyond the set value.",
 		size       : 1, defaultVal: 99,
+		range      : "1..99",
 		options    : [:] // brightnessOptions
 	],
 	gammaFactor          : [
@@ -719,18 +738,21 @@ void debugShowVars() {
 		title      : "Physical Custom Brightness On",
 		description: "Set the custom brightness level (or leave the last brightness level) for single tap and double tap (see params 12 and 25).",
 		size       : 1, defaultVal: 0,
+		range      : "0..99",
 		options    : [0: "Last Brightness Level"] // brightnessOptions
 	],
 	basicCustomBrightness: [
 		title      : "Basic Set Custom Brightness On",
 		description: "Set custom brightness for Basic Set ON commands when triggered by another device by direct association.",
 		size       : 1, defaultVal: 0,
+		range      : "0..99",
 		options    : [0: "Last Brightness Level"] // brightnessOptions
 	],
 	nightLight           : [
 		title      : "Night Light Brightness",
 		description: "Set the brightness level the dimmer will turn on to, when off and the lower paddle is held DOWN for 3 seconds.",
 		size       : 1, defaultVal: 20,
+		range      : "0..99",
 		options    : [0: "Disabled"] // brightnessOptions
 	],
 	sceneControl         : [
@@ -797,6 +819,7 @@ void debugShowVars() {
 		title      : "Remote Z-Wave Dimming Duration",
 		description: "Number of seconds it takes to get from 0% to 100% brightness on dimmers and smart bulbs directly associated in Groups 3 and 4.",
 		size       : 1, defaultVal: 5,
+		range      : "1..99",
 		options    : [:] // rampRateOptions
 	],
 	associationReports   : [
@@ -837,10 +860,20 @@ void debugShowVars() {
 
 /*******************************************************************
  ***** Core Functions
- ********************************************************************/
+ *******************************************************************/
 void installed() {
 	logWarn "installed..."
 	state.remove("resyncAll")
+	initStates()
+}
+
+void deviceTypeUpdated() {
+	initStates()
+	logWarn "Driver Switch detected - running configure"
+	configure()
+}
+
+void initStates() {
 }
 
 void configure() {
@@ -848,7 +881,7 @@ void configure() {
 	sendEvent(name: "numberOfButtons", value: 10)
 
 	if (state.deviceSync || state.resyncAll == null || !state.deviceModel) {
-		logWarn "First Configure detected - full settings re-sync"
+		logWarn "First Configure detected - full settings sync"
 		clearVariables()
 		state.resyncAll = true
 	}
@@ -856,7 +889,7 @@ void configure() {
 		logWarn "Driver Upgrade detected - syncing current configuration"
 	}
 	else if (!pendingChanges) {
-		logWarn "Manual Configure - full settings re-sync"
+		logWarn "Manual Configure - full settings sync"
 		clearVariables()
 		state.resyncAll = true
 	}
@@ -985,7 +1018,7 @@ void setLED(String colorName) {
 		Short paramVal = ledColorOptions.find { colorName.equalsIgnoreCase(it.value) }.key
 		logDebug "Indicator Color Value [${colorName} : ${paramVal}]"
 		//Set the Preference to match new setting, then send command to device
-		device.updateSetting("configParam${param.num}", [value: "${paramVal}", type: "enum"])
+		device.updateSetting("configParam${param.num}", [value: paramVal.toString(), type: "enum"])
 		sendCommands(configSetGetCmd(param, paramVal))
 	} else {
 		logWarn "Indicator Color can only be changed on ZEN7x models"
@@ -999,7 +1032,7 @@ void setLEDMode(String modeName) {
 		Short paramVal = ledModeCmdOptions.find { modeName.equalsIgnoreCase(it.value) }.key
 		logDebug "Indicator Value [${modeName} : ${paramVal}]"
 		//Set the Preference to match new setting, then send command to device
-		device.updateSetting("configParam${param.num}", [value: "${paramVal}", type: "enum"])
+		device.updateSetting("configParam${param.num}", [value: paramVal.toString(), type: "enum"])
 		sendCommands(configSetGetCmd(param, paramVal))
 	} else {
 		logWarn "There is No LED Indicator Parameter Found for this model"
@@ -1098,11 +1131,16 @@ void zwaveEvent(hubitat.zwave.commands.configurationv1.ConfigurationReport cmd) 
 
 	if (param && (state.deviceSync || state.setParam)) {
 		state.remove("setParam")
-		if (param.options) {
-			device.updateSetting("configParam${cmd.parameterNumber}", [value: "${val}", type: "enum"])
-		} else {
-			device.updateSetting("configParam${cmd.parameterNumber}", [value: (val as Long), type: "number"])
+		String settingName = "configParam${cmd.parameterNumber}"
+		String settingType = device.getSettingType(settingName) ?: (param.options ? "enum" : "number")
+
+		Object settingVal
+		switch (settingType) {
+			case "number": settingVal = (val as Long); break
+			case "decimal": settingVal = (val as BigDecimal); break
+			default: settingVal = val.toString()
 		}
+		device.updateSetting(settingName, [value: settingVal, type: settingType])
 	}
 }
 
@@ -1126,7 +1164,7 @@ void zwaveEvent(hubitat.zwave.commands.associationv2.AssociationReport cmd) {
 		} else {
 			state.assocNodes?.remove("$grp" as String)
 		}
-		device.updateSetting("assocDNI$grp", [value: "${dnis}", type: "string"])
+		device.updateSetting("assocDNI$grp", [value: dnis.toString(), type: "string"])
 	}
 	else {
 		logDebug "Unhandled Group: $cmd"
@@ -1480,10 +1518,10 @@ void checkSceneReverse() {
 		(devModel == "ZEN22" && firmware == 4.01) ||
 		(devModel ==~ /ZEN7\d/)) {
 		logDebug "Scene Reverse switched off, known Model/Firmware match found."
-		device.updateSetting("sceneReverse", [value: "false", type: "bool"])
+		device.updateSetting("sceneReverse", [value: false, type: "bool"])
 	} else if ((devModel ==~ /ZEN2\d/)) {
 		logDebug "Scene Reverse switched on, known Model/Firmware match found."
-		device.updateSetting("sceneReverse", [value: "true", type: "bool"])
+		device.updateSetting("sceneReverse", [value: true, type: "bool"])
 	} else {
 		logWarn "Scene Reverse unchanged, no known Model/Firmware match."
 	}
@@ -1508,7 +1546,7 @@ void checkSceneReverse() {
  2026-11-26 - Split parameter, device/settings, scheduling, and logging helpers into jtpUtilsLibrary
 
  *******************************************************************/
-//import groovy.transform.Field
+import groovy.transform.Field
 
 library(
 	author: "Jeff Page (@jtp10181)",
@@ -1612,6 +1650,9 @@ void zwaveEvent(hubitat.zwave.Command cmd, ep = 0) {
 /*******************************************************************
  ***** Z-Wave Command Shortcuts
  ********************************************************************/
+import hubitat.zwave.commands.sensormultilevelv11.SensorMultilevelGet
+import hubitat.zwave.commands.notificationv8.NotificationGet
+
 //These send commands to the device either a list or a single command
 void sendCommands(List<String> cmds, Long delay = 200) {
 	sendHubCommand(new hubitat.device.HubMultiAction(delayBetween(cmds, delay), hubitat.device.Protocol.ZWAVE))
@@ -1697,12 +1738,12 @@ String batteryGetCmd() {
 }
 
 String sensorMultilevelGetCmd(sensorType) {
-	Integer scale = (temperatureScale == "F" ? 1 : 0)
-	return secureCmd(zwave.sensorMultilevelV11.sensorMultilevelGet(scale: scale, sensorType: sensorType))
+	//Request as default scale and can convert when it comes back
+	return secureCmd(zwave.sensorMultilevelV11.sensorMultilevelGet(scale: 0, sensorType: sensorType))
 }
 
-String notificationGetCmd(notificationType, eventType, Integer ep = 0) {
-	return secureCmd(zwave.notificationV3.notificationGet(notificationType: notificationType, v1AlarmType: 0, event: eventType), ep)
+String notificationGetCmd(notificationType, eventType = 0, Integer ep = 0) {
+	return secureCmd(zwave.notificationV8.notificationGet(notificationType: notificationType, v1AlarmType: 0, event: eventType), ep)
 }
 
 String configSetCmd(Map param, Integer value) {
@@ -1772,9 +1813,8 @@ String multiChannelCmd(hubitat.zwave.Command cmd, ep) {
 
  *******************************************************************/
 
-import groovy.json.JsonOutput
 import groovy.json.JsonSlurper
-//import groovy.transform.Field
+import groovy.transform.Field
 
 library(
 	author: 'Jeff Page (@jtp10181)',
@@ -1808,29 +1848,30 @@ Map getParamStoredMap() {
 		String configsRaw = device.getDataValue("configVals")
 		if (configsRaw) {
 			try {
-				configsMapRaw = (new JsonSlurper().parseText(configsRaw)) as Map
-				logDebug "Loaded configVals from JSON"
+				//Can parse legacy string from map.inspect() or new custom format
+				String match = configsRaw.trim().replaceAll(/^\[|\]$/, '')
+				configsMapRaw = match.split(',').collectEntries { it.split(':').collect { it.trim() as Integer } }
+				logDebug "Loaded configVals from Map String"
 			}
 			catch (Exception e) {
 				try {
-					//Try to parse legacy string from map.inspect()
-					String match = (configsRaw =~ /\[(.*)\]/)[0][1]
-					configsMapRaw = match.split(',').collectEntries { it.split(':').collect { it.trim() as Integer } }
-					logDebug "Loaded configVals from Map String"
-					runIn(2, "setParamStoredMap")  //Save back as JSON
+					//TODO: REMOVE Temporary fallback from short beta run using JSON
+					configsMapRaw = (new JsonSlurper().parseText(configsRaw)) as Map
+					logDebug "Loaded configVals from JSON"
+					runIn(2, 'setParamStoredMap')  //Save in proper format
 				}
 				catch (Exception e2) {
-					logErr("Clearing Invalid configVals: ${configsRaw}; JsonSlurper: ${e}; Legacy: ${e2}")
+					logErr("Clearing Invalid configVals: ${configsRaw}; Map String: ${e}; JsonSlurper: ${e2}")
 					device.removeDataValue("configVals")
 				}
 			}
 		}
 
-		//Convert the keys to Integers since they are Strings in JSON
+		//Convert the keys to Integers since they may have loaded as Strings
 		configsMap = new TreeMap()
 		configsMapRaw.each { key, value ->
 			Integer paramNum = safeToInt(key, null)
-			if (paramNum != null) configsMap[paramNum] = value
+			if (paramNum) configsMap[paramNum] = value
 		}
 
 		configsList[device.id] = configsMap
@@ -1840,8 +1881,8 @@ Map getParamStoredMap() {
 
 void setParamStoredMap() {
 	TreeMap configsMap = getParamStoredMap()
-	String configJson = JsonOutput.toJson(configsMap) as String
-	device.updateDataValue("configVals", configJson)
+	String configValues = configsMap.collect { key, value -> "${key}:${value}" }.join(", ")
+	device.updateDataValue("configVals", configValues)
 }
 
 /*** Parameter List Functions ***/
@@ -2029,12 +2070,12 @@ String getInfoLink() {
 
 //Use this at top of preferences, example: input(helpInfoInput)
 Map getHelpInfoInput() {
-	return [name: "helpInfo", type: "hidden", title: "<div style='text-align:center;'>\u2726 Support Information \u2726</div>", description: "<div style='padding-top:8px;'>${infoLink}</div>"]
+	return [name: "helpInfo", type: "hidden", title: "<div style='text-align:center;'>✦ Support Information ✦</div>", description: "<div style='padding-top:8px;'>${infoLink}</div>"]
 }
 
 //Adds fake command with support info link
-command "\u2726 SupportInfo \u2726", [[name: "${infoLink}"]]
-void "\u2726 SupportInfo \u2726"() { log.info "${infoLink}" }
+command "✦ SupportInfo ✦", [[name: "${infoLink}"]]
+void "✦ SupportInfo ✦"() { log.info "${infoLink}" }
 
 Map getTimeOptionsRange(String name, Integer multiplier, List range) {
 	return range.collectEntries { [(it * multiplier): "${it} ${name}${it == 1 ? '' : 's'}"] }
@@ -2181,10 +2222,10 @@ String setDevModel(BigDecimal firmware) {
 	logDebug "Set Device Info - Model: ${devModel} | Firmware: ${firmware}"
 
 	if (devModel == "UNK00") {
-		logWarn "Unsupported Device USE AT YOUR OWN RISK: ${devTypeId}"
-		state.WARNING = "Unsupported Device Model - USE AT YOUR OWN RISK!"
+		logWarn "Unknown Device USE AT YOUR OWN RISK: ${devTypeId}"
+		state["*WARNING"] = "Unknown Device Model - USE AT YOUR OWN RISK!"
 	} else {
-		state.remove("WARNING")
+		state.remove("*WARNING")
 	}
 
 	//Setup parameters if not set
@@ -2311,7 +2352,7 @@ command "setLogLevel", [ [name:"Select Level*", description:"Log this type of me
 preferences {
 	input name: "dailyUsageCheckIn", type: "bool", title: fmtTitle("Daily Usage Check-In"),
 		description: fmtDesc("Daily check-in helps count users and devices running this driver. It sends the driver name, device model, and version; no other details are sent." +
-			"<br><strong>Status:</strong>&nbsp;&nbsp;${settings?.dailyUsageCheckIn == false ? '&#10060; Disabled' : '&#9989; Enabled'}"),
+			"<br><strong>Status:</strong>&nbsp;&nbsp;${settings?.dailyUsageCheckIn == false ? '❌ Disabled' : '✅ Enabled'}"),
 		defaultValue: true
 
 	//Logging Options
@@ -2352,8 +2393,8 @@ void setLogLevel(String levelName, String timeName = null) {
 	Integer time = LOG_TIMES.find { timeName.equalsIgnoreCase(it.value) }.key
 	Map levelInfo = getLogLevelInfo()
 	if (levelInfo.level <= 2) state.lastLogLevel = levelInfo.level
-	device.updateSetting("logLevel", [value: "${level}", type: "enum"])
-	device.updateSetting("logLevelTime", [value: "${time}", type: "enum"])
+	device.updateSetting("logLevel", [value: level.toString(), type: "enum"])
+	device.updateSetting("logLevelTime", [value: time.toString(), type: "enum"])
 	checkLogLevel(level: level, time: time)
 }
 

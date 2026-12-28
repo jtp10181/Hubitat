@@ -120,6 +120,9 @@ void zwaveEvent(hubitat.zwave.Command cmd, ep = 0) {
 /*******************************************************************
  ***** Z-Wave Command Shortcuts
  ********************************************************************/
+import hubitat.zwave.commands.sensormultilevelv11.SensorMultilevelGet
+import hubitat.zwave.commands.notificationv8.NotificationGet
+
 //These send commands to the device either a list or a single command
 void sendCommands(List<String> cmds, Long delay = 200) {
 	sendHubCommand(new hubitat.device.HubMultiAction(delayBetween(cmds, delay), hubitat.device.Protocol.ZWAVE))
@@ -205,12 +208,12 @@ String batteryGetCmd() {
 }
 
 String sensorMultilevelGetCmd(sensorType) {
-	Integer scale = (temperatureScale == "F" ? 1 : 0)
-	return secureCmd(zwave.sensorMultilevelV11.sensorMultilevelGet(scale: scale, sensorType: sensorType))
+	//Request as default scale and can convert when it comes back
+	return secureCmd(zwave.sensorMultilevelV11.sensorMultilevelGet(scale: 0, sensorType: sensorType))
 }
 
-String notificationGetCmd(notificationType, eventType, Integer ep = 0) {
-	return secureCmd(zwave.notificationV3.notificationGet(notificationType: notificationType, v1AlarmType: 0, event: eventType), ep)
+String notificationGetCmd(notificationType, eventType = 0, Integer ep = 0) {
+	return secureCmd(zwave.notificationV8.notificationGet(notificationType: notificationType, v1AlarmType: 0, event: eventType), ep)
 }
 
 String configSetCmd(Map param, Integer value) {
