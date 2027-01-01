@@ -1516,7 +1516,7 @@ String getAssocDNIsSetting(grp) {
 List getAssocDNIsSettingNodeIds(grp) {
 	String dni = getAssocDNIsSetting(grp)
 	List nodeIds = convertHexListToIntList(dni.split(","))
-	Integer maxAssocNodes = assocSettings.find{ it.num = grp }?.maxNodes ?: 1
+	Integer maxAssocNodes = assocSettings.find{ it.num == grp }?.maxNodes ?: 1
 
 	if (dni && !nodeIds) {
 		logWarn "'${dni}' is not a valid value for the 'Device Associations - Group ${grp}' setting.  All z-wave devices have a 2 character Device Network ID and if you're entering more than 1, use commas to separate them."
